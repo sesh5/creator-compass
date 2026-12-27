@@ -29,7 +29,7 @@ export function ProjectSwitcher({
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`Project: ${active?.name ?? "none"}. Switch project`}
-          className="flex h-10 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left font-semibold hover:bg-secondary"
+          className="flex h-9 min-w-0 items-center gap-1.5 rounded-md px-2.5 text-left font-semibold hover:bg-secondary"
         >
           <span className="truncate">{active?.name ?? "No project"}</span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -49,7 +49,7 @@ export function ProjectSwitcher({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{p.name}</span>
                   {!!p.niche_keywords?.length && (
-                    <span className="block truncate text-[13px] text-muted-foreground">
+                    <span className="block truncate text-sm text-muted-foreground">
                       {p.niche_keywords.slice(0, 3).join(", ")}
                     </span>
                   )}

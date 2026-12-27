@@ -83,7 +83,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   );
 }
 
-const TITLE = "CreatorArena: know what to film next on YouTube";
+const TITLE = "CreatorArena: see which YouTube videos work for channels like yours";
 const DESCRIPTION =
   "See which videos beat the size of the channels like yours, get ideas built on them, and track how your own versions do.";
 
@@ -119,7 +119,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..900&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&display=swap",
       },
     ],
   }),
@@ -152,7 +152,16 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    const { data: sub } = supabase.auth.onAuthStateChange(async (event) => {
+    // Versions before the history table kept suggestions here, where the next person could find them.
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("ca-suggestions:")) localStorage.removeItem(key);
+
+    let current: string | undefined;
+    const { data: sub } = supabase.auth.onAuthStateChange(async (event, session) => {
+      const before = current;
+      current = session?.user.id;
+      // Someone else signed in on this browser, perhaps in another tab. Nothing of the last person stays.
+      if (before && current && before !== current) queryClient.clear();
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       if (event === "SIGNED_OUT") {
         // Cancel in-flight protected queries and navigate away BEFORE invalidating,

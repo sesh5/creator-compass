@@ -114,7 +114,7 @@ export function TeardownChat({
         ) : messages.length === 0 ? (
           <>
             <p className="text-sm text-muted-foreground">
-              Answers use this teardown and, when needed, a web search.
+              Answers use this page and, when needed, a web search.
             </p>
             <ul className="border-t">
               {SUGGESTIONS.map((s) => (
@@ -145,7 +145,7 @@ export function TeardownChat({
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
                 </div>
                 <div className="mt-1 flex items-start justify-between gap-2">
-                  <p className="pt-2 text-[13px] text-muted-foreground">
+                  <p className="pt-2 text-sm text-muted-foreground">
                     {!!m.sources?.length && "From "}
                     {m.sources?.map((s, i) => (
                       <span key={s.url}>

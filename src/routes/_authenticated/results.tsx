@@ -206,11 +206,12 @@ function ResultsPage() {
       >
         <Input
           aria-label="Link to a video you published"
+          required
           placeholder="Paste a link to one of your videos"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
         />
-        <Button type="submit" disabled={track.isPending || !url.trim()}>
+        <Button type="submit" disabled={track.isPending}>
           {track.isPending ? "Checking" : "Track it"}
         </Button>
       </form>
@@ -263,7 +264,7 @@ function ResultsPage() {
                   )}
                   <div className="min-w-0">
                     <p className="line-clamp-3 font-semibold leading-snug">{title}</p>
-                    <p className="mt-1 text-[13px] text-muted-foreground">
+                    <p className="mt-1 text-sm text-muted-foreground">
                       {s.source === "own" ? "Your own video" : s.target_keyword}
                       {`, tracked since ${formatDay(o.marked_made_at)}`}
                     </p>
@@ -271,7 +272,7 @@ function ResultsPage() {
                   <div className="order-last col-span-3 space-y-2 lg:order-none lg:col-span-1">
                     <SizeBar score={o.outlier_score ?? 0} max={max} />
                     <Views views={o.views ?? 0} score={o.outlier_score} />
-                    <p className="text-[13px] text-muted-foreground">
+                    <p className="text-sm text-muted-foreground">
                       {o.subs_gained == null
                         ? profile?.channel_id
                           ? "Subscriber growth not recorded"

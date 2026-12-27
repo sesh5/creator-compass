@@ -7,6 +7,9 @@ Disallow: /projects
 Disallow: /analytics
 Disallow: /onboarding
 Disallow: /teardown/
+Disallow: /search
+Disallow: /history
+Disallow: /account
 Disallow: /auth
 
 Sitemap: https://creatorarena.lovable.app/sitemap.xml

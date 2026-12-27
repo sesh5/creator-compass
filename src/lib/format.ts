@@ -73,3 +73,20 @@ export function parseSubs(text: string): number {
   const unit = { k: 1_000, m: 1_000_000 }[m[2].toLowerCase()] ?? 1;
   return Math.min(100_000_000, Math.round((Number(m[1]) || 0) * unit));
 }
+
+export function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** The heading a day gets in a list: Today, Yesterday, or the date. */
+export function dayLabel(iso: string, now = new Date()): string {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(now) - day(new Date(iso))) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return new Date(iso).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+}

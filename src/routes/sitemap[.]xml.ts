@@ -17,6 +17,9 @@ export const Route = createFileRoute("/sitemap.xml")({
         // Only public, indexable routes. Auth + authenticated app routes are noindex.
         const entries: SitemapEntry[] = [
           { path: "/", changefreq: "weekly", priority: "1.0" },
+          { path: "/help", changefreq: "monthly" },
+          { path: "/privacy", changefreq: "yearly" },
+          { path: "/terms", changefreq: "yearly" },
         ];
 
         const urls = entries.map((e) =>

@@ -152,7 +152,7 @@ function PlanPage() {
                   aria-label="Choose a plan"
                   value={plan.id}
                   onChange={(e) => setPlanId(e.target.value)}
-                  className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                  className="h-10 rounded-md border border-input bg-background px-2 text-sm"
                 >
                   {plans!.map((p, i) => (
                     <option key={p.id} value={p.id}>
@@ -237,7 +237,7 @@ function Idea({
                   <span
                     title={`${t.length} characters. YouTube allows 100.`}
                     className={cn(
-                      "text-[13px]",
+                      "text-sm",
                       t.length > 100 ? "font-semibold text-destructive" : "text-muted-foreground",
                     )}
                   >
@@ -326,11 +326,12 @@ function Publish({
     >
       <Input
         aria-label="Link to the video you published from this idea"
+        required
         placeholder="Published it? Paste the video link"
         value={url}
         onChange={(e) => setUrl(e.target.value)}
       />
-      <Button type="submit" variant="outline" disabled={busy || !url.trim()}>
+      <Button type="submit" variant="outline" disabled={busy}>
         {busy ? "Checking" : "Track it"}
       </Button>
     </form>
@@ -402,7 +403,7 @@ function IdeaPitcher() {
           if (idea.trim().length >= 3) pitch.mutate({ idea: idea.trim(), count });
         }}
       >
-        <label htmlFor="idea" className="font-display text-lg font-bold">
+        <label htmlFor="idea" className="text-lg font-bold">
           Have an idea already?
         </label>
         <Textarea
@@ -410,12 +411,14 @@ function IdeaPitcher() {
           value={idea}
           onChange={(e) => setIdea(e.target.value)}
           placeholder="Say it the way you would tell a friend. You will hear if it suits your channel, and get versions of it to film."
+          required
+          minLength={3}
           maxLength={300}
           rows={2}
           className="mt-2"
         />
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={pitch.isPending || idea.trim().length < 3}>
+          <Button type="submit" disabled={pitch.isPending}>
             {pitch.isPending && <Loader2 className="animate-spin" />}
             {pitch.isPending ? "Checking it" : "Check my idea"}
           </Button>
@@ -424,14 +427,14 @@ function IdeaPitcher() {
             <select
               value={count}
               onChange={(e) => setCount(Number(e.target.value))}
-              className="h-9 rounded-md border border-input bg-background px-2 text-foreground"
+              className="h-10 rounded-md border border-input bg-background px-2 text-foreground"
             >
               {[1, 2, 3, 4, 5].map((n) => (
                 <option key={n}>{n}</option>
               ))}
             </select>
           </label>
-          <span className="ml-auto text-[13px] text-muted-foreground">{idea.length} of 300</span>
+          <span className="ml-auto text-sm text-muted-foreground">{idea.length} of 300</span>
         </div>
       </form>
 

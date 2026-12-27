@@ -7,3 +7,6 @@ Each idea has an opening line, three titles, a thumbnail to shoot, a target keyw
 ## Pages
 
 - [Home](/): what it does, with a real channel as the example.
+- [Help](/help): how to read the bars, find channels and track videos.
+- [Privacy](/privacy): what is stored and who can see it.
+- [Terms](/terms)

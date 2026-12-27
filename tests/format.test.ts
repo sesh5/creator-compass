@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatTimes, parseSubs, toCsv } from "../src/lib/format.ts";
+import { dayLabel, formatTimes, parseSubs, toCsv } from "../src/lib/format.ts";
 
 test("subscriber counts are read the way people write them", () => {
   assert.equal(parseSubs("1,200"), 1200);
@@ -19,4 +19,11 @@ test("multiples stay readable at any size", () => {
 
 test("a title that looks like a formula cannot run in a spreadsheet", () => {
   assert.doesNotMatch(toCsv([["=1+1"]]), /^"?=/);
+});
+
+test("history days are named the way people say them", () => {
+  const now = new Date(2026, 11, 27, 0, 30);
+  assert.equal(dayLabel(new Date(2026, 11, 27, 0, 5).toISOString(), now), "Today");
+  assert.equal(dayLabel(new Date(2026, 11, 26, 23, 50).toISOString(), now), "Yesterday");
+  assert.equal(dayLabel(new Date(2026, 11, 21, 12).toISOString(), now), "Monday 21 December");
 });

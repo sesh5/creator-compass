@@ -81,6 +81,32 @@ function buildSearchQueries(keywords: string[]): string[] {
   return Array.from(queries).slice(0, 14);
 }
 
+/** A channel as a search returns it. */
+export type ChannelHit = {
+  channel_id: string;
+  channel_name: string;
+  subscriber_count: number;
+  view_count: number;
+  thumbnail_url: string;
+  description: string;
+};
+
+export type Suggestions = {
+  band_label: string;
+  user_subs: number;
+  candidate_count: number;
+  competitors: {
+    channel_id: string;
+    channel_name: string;
+    subscriber_count: number;
+    thumbnail_url: string;
+    view_count: number;
+    video_count: number;
+    niche_tag: string;
+    why_watch: string;
+  }[];
+};
+
 type AiVerdict = { on_niche: boolean; niche_tag: string; why_watch: string };
 
 export const discoverCompetitors = createServerFn({ method: "POST" })
@@ -195,7 +221,7 @@ Return ONLY the JSON object, no commentary.`;
 
     const ranked = rankCandidates(onNiche).slice(0, 12);
 
-    return {
+    const found: Suggestions = {
       band_label: band.label,
       user_subs: userSubs,
       candidate_count: channels.length,
@@ -210,6 +236,14 @@ Return ONLY the JSON object, no commentary.`;
         why_watch: aiVerdict[c.id]?.why_watch ?? "Matches your keywords and size range.",
       })),
     };
+    const { remember } = await import("./history.server");
+    const id = await remember(supabase, userId, {
+      kind: "suggest",
+      query: keywords.join(", "),
+      projectId: project.id,
+      results: found,
+    });
+    return { id, at: new Date().toISOString(), data: found };
   });
 
 const AddInput = z.object({
@@ -327,18 +361,54 @@ export const getWatchlistVideos = createServerFn({ method: "GET" })
     },
   );
 
+/** How long a search is answered from the person's own history before YouTube is asked again. */
+const REUSE_DAYS = 7;
+
+/**
+ * Finds channels by name, link or @handle. A repeat of a recent search comes from the person's own
+ * history, which costs no YouTube allowance. `fresh` asks YouTube again.
+ */
 export const searchCompetitorByQuery = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ query: z.string().min(1).max(200) }).parse(d))
-  .handler(async ({ data }) => {
+  .inputValidator((d: unknown) =>
+    z.object({ query: z.string().trim().min(1).max(200), fresh: z.boolean().optional() }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const { remember, historyTable, daysAgo } = await import("./history.server");
+    if (!data.fresh) {
+      const { data: row } = await historyTable(supabase)
+        .select("results, created_at")
+        .eq("user_id", userId)
+        .eq("kind", "lookup")
+        .eq("query", data.query)
+        .gte("created_at", daysAgo(REUSE_DAYS))
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const channels = (row?.results as { channels?: ChannelHit[] } | undefined)?.channels;
+      if (row && channels?.length) return { at: row.created_at as string, results: channels };
+    }
+    const results = await findChannels(data.query);
+    const project = await getActiveProject(supabase, userId);
+    await remember(supabase, userId, {
+      kind: "lookup",
+      query: data.query,
+      projectId: project?.id,
+      results: { channels: results },
+    });
+    return { at: new Date().toISOString(), results };
+  });
+
+async function findChannels(query: string): Promise<ChannelHit[]> {
     // Strip leading non-alphanumerics (stray quotes, @, whitespace) but keep inner chars.
-    const q = data.query.trim().replace(/^[^\p{L}\p{N}]+/u, "").trim();
-    if (!q) return { query: data.query, results: [] };
+    const q = query.trim().replace(/^[^\p{L}\p{N}]+/u, "").trim();
+    if (!q) return [];
 
     const { getChannelByHandleOrUrl, getChannelByHandle, searchChannelsByQueryStrict, getChannelsBulk } =
       await import("./youtube.server");
 
-    const looksLikeUrlOrId = /youtube\.com|youtu\.be|^UC[\w-]{20,}$/i.test(q) || data.query.trim().startsWith("@");
+    const looksLikeUrlOrId = /youtube\.com|youtu\.be|^UC[\w-]{20,}$/i.test(q) || query.trim().startsWith("@");
     const channelsMap = new Map<string, { id: string; title: string; description: string; thumbnail: string; subscriberCount: number; viewCount: number }>();
 
     const quotaError = () =>
@@ -386,16 +456,13 @@ export const searchCompetitorByQuery = createServerFn({ method: "POST" })
     }
 
     const channels = Array.from(channelsMap.values());
-    return {
-      query: q,
-      results: channels.slice(0, 8).map((c) => ({
+    return channels.slice(0, 8).map((c) => ({
         channel_id: c.id,
         channel_name: c.title,
         subscriber_count: c.subscriberCount,
         view_count: c.viewCount,
         thumbnail_url: c.thumbnail,
         description: (c.description || "").slice(0, 200),
-      })),
-    };
-  });
+      }));
+}
 

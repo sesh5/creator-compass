@@ -72,7 +72,15 @@ export const getTeardown = createServerFn({ method: "POST" })
             fetched_at: cached.fetched_at,
           }
         : null;
+    const { remember } = await import("./history.server");
+    const opened = (name: string, subs: number) =>
+      remember(supabase, userId, {
+        kind: "channel",
+        query: name || data.channel_id,
+        results: { channel_id: data.channel_id, subscriber_count: subs },
+      });
     if (saved && !data.force && Date.now() - new Date(saved.fetched_at).getTime() < TTL) {
+      await opened(saved.channel_name, saved.subscriber_count);
       return saved;
     }
 
@@ -191,6 +199,7 @@ export const getTeardown = createServerFn({ method: "POST" })
     };
 
     await supabaseAdmin.from("cached_research").upsert(row as any, { onConflict: "channel_id" });
+    await opened(channel.title, channel.subscriberCount);
     // Keep the watchlist's copy of the size and picture current too.
     await supabase
       .from("watchlist")

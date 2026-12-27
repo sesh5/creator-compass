@@ -8,33 +8,26 @@ import {
   Avatar,
   BarKey,
   CopyButton,
-  CopyIcon,
   Empty,
   IconButton,
   PageHeader,
-  SizeBar,
   Thumb,
-  Views,
 } from "@/components/Primitives";
 import { TeardownChat } from "@/components/TeardownChat";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { VideoCard } from "@/components/VideoCard";
 import { addToWatchlist, getWatchlist, removeFromWatchlist } from "@/lib/discovery.functions";
-import {
-  channelUrl,
-  errorText,
-  formatDay,
-  formatNumber,
-  ideaFrom,
-  thumbUrl,
-  videoUrl,
-} from "@/lib/format";
+import { channelUrl, errorText, formatDay, formatNumber, thumbUrl, videoUrl } from "@/lib/format";
 import { getTeardown, type Teardown } from "@/lib/teardown.functions";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/teardown/$channelId")({
   head: () => ({
-    meta: [{ title: "Channel teardown | CreatorArena" }, { name: "robots", content: "noindex" }],
+    meta: [
+      { title: "What works for this channel | CreatorArena" },
+      { name: "robots", content: "noindex" },
+    ],
   }),
   component: TeardownPage,
 });
@@ -68,12 +61,13 @@ function TeardownPage() {
     if (!readAt) return;
     qc.invalidateQueries({ queryKey: ["watchlist"] });
     qc.invalidateQueries({ queryKey: ["watchlist-videos"] });
+    qc.invalidateQueries({ queryKey: ["history"] });
   }, [readAt, qc]);
 
   const redo = useMutation({
     mutationFn: () => teardownFn({ data: { channel_id: channelId, force: true } }),
     onSuccess: (r) => qc.setQueryData(queryKey, r),
-    onError: (e) => toast.error(errorText(e, "Could not redo the teardown")),
+    onError: (e) => toast.error(errorText(e, "Could not read the channel again")),
   });
   const toggle = useMutation({
     mutationFn: async () => {
@@ -94,7 +88,7 @@ function TeardownPage() {
   if (isLoading) {
     return (
       <div aria-live="polite">
-        <PageHeader title={watched?.channel_name ?? "Teardown"}>
+        <PageHeader title={watched?.channel_name ?? "Reading the channel"}>
           Reading the newest 20 uploads and working out what they have in common. The first time
           takes up to half a minute. After that it opens straight away for a week.
         </PageHeader>
@@ -110,7 +104,7 @@ function TeardownPage() {
   if (error || !data) {
     return (
       <div>
-        <PageHeader title={watched?.channel_name ?? "Teardown"} />
+        <PageHeader title={watched?.channel_name ?? "This channel"} />
         <Empty
           action={
             <>
@@ -121,7 +115,7 @@ function TeardownPage() {
             </>
           }
         >
-          {errorText(error, "The teardown did not load.")}
+          {errorText(error, "The channel did not load.")}
         </Empty>
       </div>
     );
@@ -201,7 +195,7 @@ function TeardownPage() {
         <div className="min-w-0 space-y-12">
           <section>
             <h2 className="sr-only">Why it works</h2>
-            <p className="max-w-[60ch] text-[19px] leading-[1.5]">{t.why_winning}</p>
+            <p className="max-w-[62ch] text-lg leading-relaxed">{t.why_winning}</p>
             <dl className="mt-7 grid gap-x-10 gap-y-5 sm:grid-cols-2">
               {habits.map(([k, v]) => (
                 <div key={k}>
@@ -216,24 +210,7 @@ function TeardownPage() {
             <h2>Best recent videos</h2>
             <ul className="mt-4 grid gap-x-5 gap-y-8 sm:grid-cols-2">
               {outliers.map((v) => (
-                <li key={v.video_id} className="flex flex-col">
-                  <Thumb id={v.video_id} src={v.thumbnail} title={v.title} />
-                  <h3 className="mb-2.5 mt-2.5 line-clamp-2 font-sans text-[15px] font-semibold leading-snug tracking-normal">
-                    {v.title}
-                  </h3>
-                  <div className="mt-auto space-y-2">
-                    <SizeBar score={v.outlier_score} max={max} />
-                    <Views views={v.views} score={v.outlier_score} />
-                    <div className="flex items-center gap-1">
-                      <Button asChild size="sm" variant="outline">
-                        <Link to="/plan" search={{ idea: ideaFrom(v.title, data.channel_name) }}>
-                          Make my version
-                        </Link>
-                      </Button>
-                      <CopyIcon text={v.title} label="Copy title" />
-                    </div>
-                  </div>
-                </li>
+                <VideoCard key={v.video_id} video={v} max={max} channel={data.channel_name} />
               ))}
             </ul>
             <div className="mt-6">
@@ -261,7 +238,7 @@ function Extreme({ label, video: v }: { label: string; video: Teardown["best_vid
         <Thumb id={v.video_id} src={thumbUrl(v.video_id)} title={v.title} className="mt-3" />
       )}
       <p className="mt-2.5 font-semibold leading-snug">{v.title}</p>
-      <p className="text-[13px] text-muted-foreground">{formatNumber(v.views)} views</p>
+      <p className="text-sm text-muted-foreground">{formatNumber(v.views)} views</p>
       {v.why && <p className="mt-2">{v.why}</p>}
     </div>
   );

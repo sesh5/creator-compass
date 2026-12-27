@@ -27,7 +27,7 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <header className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
         <h1>{title}</h1>
         {children && <p className="mt-1.5 max-w-[62ch] text-muted-foreground">{children}</p>}
@@ -187,7 +187,7 @@ export function SizeBar({
 
 export function BarKey() {
   return (
-    <p className="text-[13px] text-muted-foreground">
+    <p className="text-sm text-muted-foreground">
       The upright line is the channel's subscriber count. A bar that passes it turns{" "}
       <span aria-hidden="true" className="mx-0.5 inline-block h-2 w-3 bg-hit" /> orange, because the
       video got more views than the channel has subscribers.
@@ -197,7 +197,7 @@ export function BarKey() {
 
 export function Views({ views, score }: { views: number; score: number | null }) {
   return (
-    <p className="flex items-baseline justify-between gap-3 text-[13px] text-muted-foreground">
+    <p className="flex items-baseline justify-between gap-3 text-sm text-muted-foreground">
       <span>{formatNumber(views)} views</span>
       <span className="font-semibold text-foreground">{formatTimes(score)}</span>
     </p>

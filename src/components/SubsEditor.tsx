@@ -37,7 +37,7 @@ export function SubsEditor({ subs }: { subs: number | null | undefined }) {
     >
       <PopoverTrigger
         aria-label={`You have ${formatNumber(subs ?? 0)} subscribers. Change`}
-        className="group flex h-9 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-muted-foreground hover:bg-secondary hover:text-foreground"
+        className="flex h-9 shrink-0 items-center gap-2 rounded-md px-2.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
       >
         {formatNumber(subs ?? 0)} subscribers
         <Pencil className="h-3.5 w-3.5 shrink-0" />
@@ -57,7 +57,7 @@ export function SubsEditor({ subs }: { subs: number | null | undefined }) {
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
-          <p className="text-[13px] text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             We will look for channels with {pickPeerBand(parseSubs(value)).label} subscribers.
           </p>
           <Button type="submit" size="sm" disabled={mut.isPending}>
