@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/teardown/$channelId")({
   head: () => ({
-    meta: [{ title: "Channel teardown — CreatorArena" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Channel teardown | CreatorArena" }, { name: "robots", content: "noindex" }],
   }),
   component: TeardownPage,
 });

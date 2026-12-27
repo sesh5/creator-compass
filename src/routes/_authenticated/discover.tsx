@@ -41,13 +41,13 @@ import { useProfile } from "@/lib/use-project";
 export const Route = createFileRoute("/_authenticated/discover")({
   head: () => ({
     meta: [
-      { title: "Discover competitors — CreatorArena" },
+      { title: "Discover | CreatorArena" },
       {
         name: "description",
         content:
-          "Find achievable YouTube competitors in your niche — channels within reach of your size, and see which of their videos beat their own audience.",
+          "Find YouTube channels on your subject that are within reach of your size, and see which of their videos got more views than they have subscribers.",
       },
-      { property: "og:title", content: "Discover competitors — CreatorArena" },
+      { property: "og:title", content: "Discover | CreatorArena" },
       {
         property: "og:description",
         content:

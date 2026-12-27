@@ -32,13 +32,13 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/_authenticated/results")({
   head: () => ({
     meta: [
-      { title: "Results — CreatorArena" },
+      { title: "Results | CreatorArena" },
       {
         name: "description",
         content:
-          "Track how each video you shipped actually performed — views, subs gained, and outlier score against your baseline — so the AI keeps learning what works.",
+          "See the views, subscriber growth and size score of each video you have published.",
       },
-      { property: "og:title", content: "Results — CreatorArena" },
+      { property: "og:title", content: "Results | CreatorArena" },
       {
         property: "og:description",
         content:

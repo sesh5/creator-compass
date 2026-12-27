@@ -10,7 +10,7 @@ import { useProfile } from "@/lib/use-project";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
   head: () => ({
-    meta: [{ title: "Analytics — CreatorArena" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Analytics | CreatorArena" }, { name: "robots", content: "noindex" }],
   }),
   component: AnalyticsPage,
 });

@@ -28,13 +28,13 @@ export const Route = createFileRoute("/_authenticated/plan")({
     typeof s.idea === "string" && s.idea ? { idea: s.idea.slice(0, 300) } : {},
   head: () => ({
     meta: [
-      { title: "What to make next — CreatorArena" },
+      { title: "What to make | CreatorArena" },
       {
         name: "description",
         content:
           "Your AI-generated weekly plan: five concrete YouTube video concepts with hooks, titles, thumbnail briefs and target keywords, ranked by what's outperforming in your niche.",
       },
-      { property: "og:title", content: "What to make next — CreatorArena" },
+      { property: "og:title", content: "What to make | CreatorArena" },
       {
         property: "og:description",
         content:

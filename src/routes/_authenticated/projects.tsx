@@ -24,7 +24,7 @@ import { useProfile, useRefreshProject, useSwitchProject } from "@/lib/use-proje
 
 export const Route = createFileRoute("/_authenticated/projects")({
   head: () => ({
-    meta: [{ title: "Projects — CreatorArena" }, { name: "robots", content: "noindex" }],
+    meta: [{ title: "Projects | CreatorArena" }, { name: "robots", content: "noindex" }],
   }),
   component: ProjectsPage,
 });
