@@ -12,8 +12,9 @@ export type Concept = {
   why_now: string;
 };
 
-const today = () =>
-  `Today is ${new Date().toISOString().slice(0, 10)}. Never put an earlier year in a title, hook or keyword.`;
+const groundRules = () =>
+  `Today is ${new Date().toISOString().slice(0, 10)}. Never put an earlier year in a title, hook or keyword.
+You have no search volume, trend or survey data. In your analysis and in why_now, use only numbers that appear in this message, never state a percentage or claim that searches are high or rising, and point to the videos listed here as the evidence.`;
 
 /** What happened to this creator's own videos, so new ideas can lean on it. */
 async function pastResults(supabase: any, projectId: string): Promise<string> {
@@ -89,7 +90,7 @@ export const generateConceptsFromIdea = createServerFn({ method: "POST" })
     const ai = createLovableAi(apiKey);
 
     const prompt = `You are a senior YouTube growth strategist working 1:1 with a creator. Be specific, not generic.
-${today()}
+${groundRules()}
 
 Creator context:
 - Niche keywords (HARD constraint — every concept must stay strictly within this niche): ${keywords.join(", ")}
@@ -115,7 +116,7 @@ Your job:
    - Be makeable solo with no big budget.
 
 Return ONLY strict minified JSON, no markdown, exact shape:
-{"analysis":{"fit":"1-2 sentences on niche fit","demand":"1 sentence with specifics on search/audience demand for THIS pitch","difficulty":"1 sentence on production effort","audience":"1 sentence on exactly who watches this","angle":"1 sentence: the specific differentiated angle you're taking vs the obvious take"},"concepts":[{"hook":"1-sentence hook (specific, no generic phrasing)","titles":["t1","t2","t3"],"thumbnail_brief":"what to show + overlay text","target_keyword":"primary keyword","why_now":"1 sentence naming 1-2 specific competitor videos this builds on"}]}`;
+{"analysis":{"fit":"1-2 sentences on niche fit","demand":"1 sentence on what the listed videos suggest about interest in THIS pitch, or say plainly that they do not show it either way","difficulty":"1 sentence on production effort","audience":"1 sentence on exactly who watches this","angle":"1 sentence: the specific differentiated angle you're taking vs the obvious take"},"concepts":[{"hook":"1-sentence hook (specific, no generic phrasing)","titles":["t1","t2","t3"],"thumbnail_brief":"what to show + overlay text","target_keyword":"primary keyword","why_now":"1 sentence naming 1-2 specific competitor videos this builds on"}]}`;
 
     const { text } = await generateText({ model: ai("google/gemini-3.1-pro-preview"), prompt });
     const m = text.match(/\{[\s\S]*\}/);
@@ -154,7 +155,7 @@ export const generatePlan = createServerFn({ method: "POST" })
     if (!apiKey) throw new Error("LOVABLE_API_KEY missing");
     const ai = createLovableAi(apiKey);
 
-    const prompt = `You are a YouTube growth coach for a small creator.\n${today()}\nNiche keywords: ${keywords.join(", ")}\nGoal: ${project.goal ?? "growth"}\nTheir channel size: ${project.subscriber_count?.toLocaleString() ?? "0"} subs.\n\nWhat is outperforming in their niche right now:\n${outlierSummary || "(no competitor data yet — use your knowledge of the niche)"}\n\nHow this creator's own past videos did (do more of what worked, avoid repeating what did not):\n${(await pastResults(supabase, project.id)) || "(none tracked yet)"}\n\nProduce EXACTLY 5 video concepts they should make this week. Each must be:\n- Achievable solo, no big budget\n- Tied to a pattern actually working in this niche\n- Worth the creator's time\n\nReturn ONLY strict minified JSON of this exact shape:\n{"concepts":[\n  {\n    "hook":"1-sentence hook the video opens with",\n    "titles":["title option 1","title option 2","title option 3"],\n    "thumbnail_brief":"What to show + overlay text (1-2 sentences)",\n    "target_keyword":"primary keyword they should target",\n    "why_now":"1 sentence on why this works now in their niche"\n  }\n]}\nNo markdown, no commentary.`;
+    const prompt = `You are a YouTube growth coach for a small creator.\n${groundRules()}\nNiche keywords: ${keywords.join(", ")}\nGoal: ${project.goal ?? "growth"}\nTheir channel size: ${project.subscriber_count?.toLocaleString() ?? "0"} subs.\n\nWhat is outperforming in their niche right now:\n${outlierSummary || "(no competitor data yet — use your knowledge of the niche)"}\n\nHow this creator's own past videos did (do more of what worked, avoid repeating what did not):\n${(await pastResults(supabase, project.id)) || "(none tracked yet)"}\n\nProduce EXACTLY 5 video concepts they should make this week. Each must be:\n- Achievable solo, no big budget\n- Tied to a pattern actually working in this niche\n- Worth the creator's time\n\nReturn ONLY strict minified JSON of this exact shape:\n{"concepts":[\n  {\n    "hook":"1-sentence hook the video opens with",\n    "titles":["title option 1","title option 2","title option 3"],\n    "thumbnail_brief":"What to show + overlay text (1-2 sentences)",\n    "target_keyword":"primary keyword they should target",\n    "why_now":"1 sentence on why this works now in their niche"\n  }\n]}\nNo markdown, no commentary.`;
 
     const { text } = await generateText({ model: ai(DEFAULT_MODEL), prompt });
     const m = text.match(/\{[\s\S]*\}/);
