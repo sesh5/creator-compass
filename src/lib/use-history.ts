@@ -1,8 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { errorText } from "./format";
-import { deleteHistory, listHistory, type HistoryEntry } from "./history.functions";
+import {
+  deleteHistory,
+  importSuggestions,
+  listHistory,
+  type HistoryEntry,
+} from "./history.functions";
 
 export function useHistory(enabled = true) {
   const fn = useServerFn(listHistory);
@@ -34,4 +40,37 @@ export function useDeleteHistory() {
       qc.invalidateQueries({ queryKey: ["history"] });
     },
   });
+}
+
+const OLD_KEY = "ca-suggestions:";
+
+/**
+ * Suggestions used to be kept in the browser, where the next person to sign in could find them. This
+ * moves the ones for the signed-in person's own projects to their history and removes the rest.
+ */
+export function useMoveOldSuggestions(projectIds: string[] | undefined) {
+  const qc = useQueryClient();
+  const fn = useServerFn(importSuggestions);
+  const ids = projectIds?.join(",");
+  useEffect(() => {
+    if (ids === undefined) return;
+    const own = new Set(ids.split(","));
+    const old = Object.keys(localStorage).filter((k) => k.startsWith(OLD_KEY));
+    for (const key of old) {
+      const projectId = key.slice(OLD_KEY.length);
+      const text = localStorage.getItem(key);
+      localStorage.removeItem(key);
+      if (!text || !own.has(projectId)) continue;
+      Promise.resolve()
+        .then(() => fn({ data: { project_id: projectId, ...JSON.parse(text) } }))
+        .then(() => {
+          qc.invalidateQueries({ queryKey: ["suggestions"] });
+          qc.invalidateQueries({ queryKey: ["history"] });
+        })
+        .catch((e) => {
+          console.error("old suggestions not moved", e);
+          localStorage.setItem(key, text);
+        });
+    }
+  }, [ids, fn, qc]);
 }

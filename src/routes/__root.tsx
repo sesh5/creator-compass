@@ -152,10 +152,6 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    // Versions before the history table kept suggestions here, where the next person could find them.
-    for (const key of Object.keys(localStorage))
-      if (key.startsWith("ca-suggestions:")) localStorage.removeItem(key);
-
     let current: string | undefined;
     const { data: sub } = supabase.auth.onAuthStateChange(async (event, session) => {
       const before = current;

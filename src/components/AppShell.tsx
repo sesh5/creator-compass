@@ -18,6 +18,7 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { supabase } from "@/integrations/supabase/client";
 import { useTheme } from "@/lib/theme";
+import { useMoveOldSuggestions } from "@/lib/use-history";
 import { useProfile } from "@/lib/use-project";
 import { useUser } from "@/lib/use-user";
 
@@ -32,6 +33,7 @@ const NAV = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { data: profile } = useProfile();
   const onboarded = !!profile?.onboarded;
+  useMoveOldSuggestions(onboarded ? profile.projects?.map((p) => p.id) : undefined);
 
   const project = onboarded && (
     <>
