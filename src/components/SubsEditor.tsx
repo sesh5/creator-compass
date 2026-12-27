@@ -1,96 +1,69 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { updateSubscriberCount } from "@/lib/profile.functions";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Pencil } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Users, Pencil, Loader2 } from "lucide-react";
-import { toast } from "sonner";
-import { formatNumber } from "@/components/Primitives";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { errorText, formatNumber, parseSubs } from "@/lib/format";
+import { pickPeerBand } from "@/lib/peer-band";
+import { updateSubscriberCount } from "@/lib/profile.functions";
+import { useRefreshProject } from "@/lib/use-project";
 
-export function SubsEditor({
-  subs,
-  variant = "pill",
-}: {
-  subs: number | null | undefined;
-  variant?: "pill" | "link";
-}) {
-  const qc = useQueryClient();
+export function SubsEditor({ subs }: { subs: number | null | undefined }) {
   const updateFn = useServerFn(updateSubscriberCount);
+  const refresh = useRefreshProject();
   const [open, setOpen] = useState(false);
-  const [value, setValue] = useState<string>(String(subs ?? 0));
-
-  useEffect(() => {
-    if (open) setValue(String(subs ?? 0));
-  }, [open, subs]);
+  const [value, setValue] = useState("");
 
   const mut = useMutation({
     mutationFn: (n: number) => updateFn({ data: { subscriber_count: n } }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["profile"] });
-      qc.invalidateQueries({ queryKey: ["watchlist"] });
-      qc.removeQueries({ queryKey: ["discover-results"] });
-      toast.success("Updated — competitor tier refreshed");
+      refresh();
       setOpen(false);
     },
-    onError: (e: any) => toast.error(e?.message ?? "Failed to update"),
+    onError: (e) => toast.error(errorText(e, "Could not save that")),
   });
 
-  const onSave = () => {
-    const n = Math.max(0, Math.min(100_000_000, Math.floor(Number(value) || 0)));
-    mut.mutate(n);
-  };
-
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {variant === "pill" ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 gap-2 rounded-full text-xs font-medium"
-            aria-label="Edit subscriber count"
-          >
-            <Users className="w-3.5 h-3.5" />
-            {formatNumber(subs ?? 0)} subs
-            <Pencil className="w-3 h-3 opacity-60" />
-          </Button>
-        ) : (
-          <button className="text-sm text-primary hover:underline inline-flex items-center gap-1">
-            <Pencil className="w-3 h-3" /> Update subs
-          </button>
-        )}
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        if (o) setValue(String(subs ?? 0));
+        setOpen(o);
+      }}
+    >
+      <PopoverTrigger
+        aria-label={`You have ${formatNumber(subs ?? 0)} subscribers. Change`}
+        className="group flex h-9 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-muted-foreground hover:bg-secondary hover:text-foreground"
+      >
+        {formatNumber(subs ?? 0)} subscribers
+        <Pencil className="h-3.5 w-3.5 shrink-0" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72">
-        <div className="space-y-3">
-          <div>
-            <p className="font-semibold text-sm">Your subscriber count</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              We re-tier your peer benchmarks as you grow.
-            </p>
-          </div>
+      <PopoverContent align="start" className="w-72">
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            mut.mutate(parseSubs(value));
+          }}
+        >
+          <Label htmlFor="my-subs">Your subscribers</Label>
           <Input
-            type="number"
+            id="my-subs"
             inputMode="numeric"
-            min={0}
-            max={100_000_000}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") onSave();
-            }}
           />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={onSave} disabled={mut.isPending}>
-              {mut.isPending ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : null}
-              Save
-            </Button>
-          </div>
-        </div>
+          <p className="text-[13px] text-muted-foreground">
+            We will look for channels with {pickPeerBand(parseSubs(value)).label} subscribers.
+          </p>
+          <Button type="submit" size="sm" disabled={mut.isPending}>
+            {mut.isPending ? "Saving" : "Save"}
+          </Button>
+        </form>
       </PopoverContent>
     </Popover>
   );

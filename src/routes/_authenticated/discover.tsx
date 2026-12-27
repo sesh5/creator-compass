@@ -1,16 +1,42 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { getMyProfile } from "@/lib/profile.functions";
-import { discoverCompetitors, addToWatchlist, removeFromWatchlist, getWatchlist, searchCompetitorByQuery } from "@/lib/discovery.functions";
+import { Check, Loader2, Plus, Search, Telescope, Trash2 } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { toast } from "sonner";
+import {
+  Avatar,
+  BarKey,
+  CopyIcon,
+  Empty,
+  IconButton,
+  PageHeader,
+  SizeBar,
+  Thumb,
+  Views,
+} from "@/components/Primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PageHeader, EmptyState, formatNumber } from "@/components/Primitives";
-import { Compass, Loader2, Plus, Check, Sparkles, Search } from "lucide-react";
-import { toast } from "sonner";
-import { SubsEditor } from "@/components/SubsEditor";
-
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  addToWatchlist,
+  discoverCompetitors,
+  getWatchlist,
+  getWatchlistVideos,
+  removeFromWatchlist,
+  searchCompetitorByQuery,
+} from "@/lib/discovery.functions";
+import {
+  channelUrl,
+  errorText,
+  formatDay,
+  formatNumber,
+  formatTimes,
+  ideaFrom,
+  plural,
+} from "@/lib/format";
+import { pickPeerBand } from "@/lib/peer-band";
+import { useProfile } from "@/lib/use-project";
 
 export const Route = createFileRoute("/_authenticated/discover")({
   head: () => ({
@@ -19,7 +45,7 @@ export const Route = createFileRoute("/_authenticated/discover")({
       {
         name: "description",
         content:
-          "Find achievable YouTube competitors in your niche — channels 2–5x your size — to benchmark against and pull outlier ideas from.",
+          "Find achievable YouTube competitors in your niche — channels within reach of your size, and see which of their videos beat their own audience.",
       },
       { property: "og:title", content: "Discover competitors — CreatorArena" },
       {
@@ -36,55 +62,82 @@ export const Route = createFileRoute("/_authenticated/discover")({
   component: Discover,
 });
 
+type Channel = {
+  channel_id: string;
+  channel_name: string;
+  subscriber_count: number;
+  thumbnail_url?: string | null;
+  niche_tag?: string | null;
+  why_watch?: string | null;
+};
+type Suggestions = Awaited<ReturnType<typeof discoverCompetitors>>;
+type Saved = { at: string; data: Suggestions };
+
+const savedKey = (projectId: string) => `ca-suggestions:${projectId}`;
+
+/** A search uses a large part of the day's YouTube allowance, so its answer outlives a page reload. */
+function loadSaved(projectId: string | null): Saved | null {
+  if (!projectId) return null;
+  try {
+    return JSON.parse(localStorage.getItem(savedKey(projectId)) ?? "null") as Saved | null;
+  } catch {
+    return null;
+  }
+}
+
 function Discover() {
   const router = useRouter();
-  const profileFn = useServerFn(getMyProfile);
+  const qc = useQueryClient();
   const watchFn = useServerFn(getWatchlist);
   const discoverFn = useServerFn(discoverCompetitors);
   const addFn = useServerFn(addToWatchlist);
   const removeFn = useServerFn(removeFromWatchlist);
   const searchFn = useServerFn(searchCompetitorByQuery);
-  const [manualQuery, setManualQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [query, setQuery] = useState("");
 
-
-  const { data: profile } = useQuery({ queryKey: ["profile"], queryFn: () => profileFn() });
+  const { data: profile } = useProfile();
+  const projectId = profile?.active_project?.id ?? null;
+  const mySubs = profile?.subscriber_count ?? 0;
 
   useEffect(() => {
     if (profile && !profile.onboarded) router.navigate({ to: "/onboarding" });
   }, [profile, router]);
 
-  const { data: watchlist, refetch: refetchWatch } = useQuery({ queryKey: ["watchlist"], queryFn: () => watchFn() });
-  const watchedIds = new Set((watchlist ?? []).map((w) => w.competitor_channel_id));
+  const { data: watchlist } = useQuery({ queryKey: ["watchlist"], queryFn: () => watchFn() });
+  const watched = new Set((watchlist ?? []).map((w) => w.competitor_channel_id));
 
-  const activeProjectId = (profile as any)?.active_project?.id ?? null;
-  const discoverQ = useQuery({
-    queryKey: ["discover-results", activeProjectId],
-    queryFn: () => discoverFn(),
-    enabled: false,
+  const { data: saved } = useQuery({
+    queryKey: ["suggestions", projectId],
+    queryFn: () => loadSaved(projectId),
+    enabled: !!projectId,
     staleTime: Infinity,
-    gcTime: Infinity,
-    retry: false,
   });
-  useEffect(() => {
-    if (discoverQ.error) toast.error((discoverQ.error as any)?.message ?? "Discovery failed");
-  }, [discoverQ.error]);
-
-  const manualQ = useQuery({
-    queryKey: ["manual-search", submittedQuery],
-    queryFn: () => searchFn({ data: { query: submittedQuery } }),
-    enabled: !!submittedQuery,
-    staleTime: Infinity,
-    gcTime: Infinity,
-    retry: false,
+  const find = useMutation({
+    mutationFn: async () => ({ projectId, data: await discoverFn() }),
+    onSuccess: ({ projectId: id, data }) => {
+      const entry: Saved = { at: new Date().toISOString(), data };
+      if (!id) return;
+      qc.setQueryData(["suggestions", id], entry);
+      try {
+        localStorage.setItem(savedKey(id), JSON.stringify(entry));
+      } catch {
+        // Storage can be full or blocked. The list still shows until the page is closed.
+      }
+    },
+    onError: (e) => toast.error(errorText(e, "The search failed. Try again.")),
   });
-  useEffect(() => {
-    if (manualQ.error) toast.error((manualQ.error as any)?.message ?? "Search failed");
-  }, [manualQ.error]);
 
-  const addMut = useMutation({
+  const lookup = useMutation({
+    mutationFn: (q: string) => searchFn({ data: { query: q } }),
+    onError: (e) => toast.error(errorText(e, "The search failed. Try again.")),
+  });
 
-    mutationFn: (c: any) =>
+  const refreshWatch = () => {
+    qc.invalidateQueries({ queryKey: ["watchlist"] });
+    qc.invalidateQueries({ queryKey: ["watchlist-videos"] });
+  };
+  const add = useMutation({
+    mutationFn: (c: Channel) =>
       addFn({
         data: {
           channel_id: c.channel_id,
@@ -95,205 +148,451 @@ function Discover() {
           why_watch: c.why_watch,
         },
       }),
-    onSuccess: () => { refetchWatch(); toast.success("Added to watchlist"); },
-    onError: (e: any) => toast.error(e?.message ?? "Failed to add"),
+    onSuccess: refreshWatch,
+    onError: (e) => toast.error(errorText(e, "Could not save that channel")),
+  });
+  const remove = useMutation({
+    mutationFn: (c: Channel) => removeFn({ data: { channel_id: c.channel_id } }),
+    onSuccess: (_r, c) => {
+      refreshWatch();
+      toast(`Removed ${c.channel_name}`, {
+        action: { label: "Undo", onClick: () => add.mutate(c) },
+      });
+    },
+    onError: (e) => toast.error(errorText(e, "Could not remove that channel")),
   });
 
-  const removeMut = useMutation({
-    mutationFn: (channel_id: string) => removeFn({ data: { channel_id } }),
-    onSuccess: () => refetchWatch(),
+  const rowProps = (c: Channel) => ({
+    channel: c,
+    mySubs,
+    saved: watched.has(c.channel_id),
+    busy:
+      (add.isPending && add.variables?.channel_id === c.channel_id) ||
+      (remove.isPending && remove.variables?.channel_id === c.channel_id),
+    onToggle: () => (watched.has(c.channel_id) ? remove.mutate(c) : add.mutate(c)),
   });
 
-  const result = discoverQ.data;
-  const competitors = result?.competitors as any[] | undefined;
-  const isSearching = discoverQ.isFetching;
+  const keywords = profile?.niche_keywords ?? [];
+  const band = pickPeerBand(mySubs);
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Step 1"
-        title="Who are your achievable peers?"
-        description={
-          result
-            ? `Ranked niche peers for ${formatNumber(result.user_subs)} subs — ${result.band_label}, on-niche only.`
-            : profile?.subscriber_count
-              ? `We'll search the full growth ladder around ${formatNumber(profile.subscriber_count)} subs, strictly in your niche.`
-              : "We'll search your growth ladder, strictly in your niche."
-        }
-        action={
-          <div className="flex items-center gap-3">
-            {profile?.onboarded ? (
-              <div className="hidden md:block">
-                <SubsEditor subs={profile.subscriber_count} variant="link" />
-              </div>
-            ) : null}
-            <Button onClick={() => discoverQ.refetch()} disabled={isSearching} className="brand-gradient border-0">
-              {isSearching ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Searching</> : <><Compass className="w-4 h-4 mr-2" />Find competitors</>}
+      <PageHeader title="Channels to learn from">
+        Save channels a little bigger than yours. Their best videos show what your viewers already
+        want.
+      </PageHeader>
+
+      <section aria-label="Find channels" className="mb-10">
+        <div className="flex flex-col gap-2 lg:flex-row">
+          <form
+            role="search"
+            className="flex flex-1 gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (query.trim()) lookup.mutate(query.trim());
+            }}
+          >
+            <Input
+              type="search"
+              aria-label="Channel link, @handle or name"
+              placeholder="Channel link, @handle or name"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (!e.target.value) lookup.reset();
+              }}
+              className="h-10"
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              className="h-10"
+              disabled={lookup.isPending || !query.trim()}
+            >
+              {lookup.isPending ? <Loader2 className="animate-spin" /> : <Search />}
+              Look up
+            </Button>
+          </form>
+          <Button
+            className="h-10"
+            onClick={() => find.mutate()}
+            disabled={find.isPending || !profile?.onboarded}
+          >
+            {find.isPending ? <Loader2 className="animate-spin" /> : <Telescope />}
+            {find.isPending ? "Searching YouTube" : "Suggest channels for me"}
+          </Button>
+        </div>
+        {profile?.onboarded && (
+          <p className="mt-2.5 text-sm text-muted-foreground">
+            Suggestions match <span className="text-foreground">{keywords.join(", ")}</span> and
+            have <span className="text-foreground">{band.label}</span> subscribers.{" "}
+            <Link to="/projects" className="link">
+              Change
+            </Link>
+          </p>
+        )}
+      </section>
+
+      {lookup.data && (
+        <section className="mb-12">
+          <SectionHead
+            title={`Results for ${lookup.data.query}`}
+            aside={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  lookup.reset();
+                  setQuery("");
+                }}
+              >
+                Clear
+              </Button>
+            }
+          />
+          {lookup.data.results.length === 0 ? (
+            <Empty>
+              YouTube returned no channel for that. The channel's link or @handle always finds the
+              exact one.
+            </Empty>
+          ) : (
+            <ul className="border-t">
+              {lookup.data.results.map((c) => (
+                <ChannelRow
+                  key={c.channel_id}
+                  {...rowProps({ ...c, niche_tag: "manual", why_watch: null })}
+                  note={c.description}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {saved && (
+        <SuggestionList
+          saved={saved}
+          mySubs={mySubs}
+          rowProps={rowProps}
+          onDismiss={() => {
+            if (projectId) localStorage.removeItem(savedKey(projectId));
+            qc.setQueryData(["suggestions", projectId], null);
+          }}
+        />
+      )}
+
+      <WorkingNow hasWatchlist={!!watchlist?.length} />
+
+      <section>
+        <SectionHead title="Your watchlist" />
+        {watchlist?.length ? (
+          <ul className="border-t">
+            {watchlist.map((w) => (
+              <ChannelRow
+                key={w.id}
+                {...rowProps({
+                  channel_id: w.competitor_channel_id,
+                  channel_name: w.channel_name,
+                  subscriber_count: w.subscriber_count ?? 0,
+                  thumbnail_url: w.thumbnail_url,
+                  niche_tag: w.niche_tag,
+                  why_watch: w.why_watch,
+                })}
+                note={w.why_watch === "Added manually" ? null : w.why_watch}
+                watchlist
+              />
+            ))}
+          </ul>
+        ) : watchlist ? (
+          <Empty>
+            No channels saved yet. Look one up by name, or let the app suggest some from your
+            keywords. Three to five is plenty to start.
+          </Empty>
+        ) : (
+          <Skeleton className="h-20 rounded-md" />
+        )}
+      </section>
+    </div>
+  );
+}
+
+function SectionHead({ title, aside }: { title: string; aside?: ReactNode }) {
+  return (
+    <div className="mb-3 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <h2>{title}</h2>
+      {aside}
+    </div>
+  );
+}
+
+function ChannelRow({
+  channel: c,
+  mySubs,
+  saved,
+  busy,
+  note,
+  watchlist,
+  onToggle,
+}: {
+  channel: Channel;
+  mySubs: number;
+  saved: boolean;
+  busy: boolean;
+  note?: string | null;
+  watchlist?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <li className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-b py-3.5 md:grid-cols-[2.75rem_minmax(0,1fr)_auto] md:items-center">
+      <Avatar src={c.thumbnail_url} name={c.channel_name} className="h-11 w-11" />
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-baseline gap-x-2.5">
+          <a
+            href={channelUrl(c.channel_id)}
+            target="_blank"
+            rel="noreferrer"
+            title="Open on YouTube"
+            className="font-semibold hover:underline"
+          >
+            {c.channel_name}
+          </a>
+          <span className="text-sm text-muted-foreground">
+            {formatNumber(c.subscriber_count)} subscribers
+            {mySubs > 0 && `, ${formatTimes(c.subscriber_count / mySubs)} yours`}
+          </span>
+        </p>
+        {note && <p className="line-clamp-2 max-w-[70ch] text-sm text-muted-foreground">{note}</p>}
+      </div>
+      <div className="col-start-2 flex items-center gap-2 md:col-start-3">
+        <Button asChild variant="outline" size="sm">
+          <Link to="/teardown/$channelId" params={{ channelId: c.channel_id }}>
+            Teardown
+          </Link>
+        </Button>
+        {watchlist ? (
+          <IconButton label={`Remove ${c.channel_name}`} onClick={onToggle} disabled={busy}>
+            <Trash2 />
+          </IconButton>
+        ) : (
+          <Button
+            size="sm"
+            variant={saved ? "secondary" : "default"}
+            onClick={onToggle}
+            disabled={busy}
+            aria-pressed={saved}
+            className="w-[5.5rem]"
+          >
+            {saved ? <Check /> : <Plus />}
+            {saved ? "Saved" : "Save"}
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+const SUGGESTION_ORDERS = {
+  best: "Best match first",
+  small: "Smallest first",
+  large: "Largest first",
+} as const;
+
+function SuggestionList({
+  saved,
+  mySubs,
+  rowProps,
+  onDismiss,
+}: {
+  saved: Saved;
+  mySubs: number;
+  rowProps: (c: Channel) => Omit<Parameters<typeof ChannelRow>[0], "note">;
+  onDismiss: () => void;
+}) {
+  const [order, setOrder] = useState<keyof typeof SUGGESTION_ORDERS>("best");
+  const list = [...saved.data.competitors];
+  if (order !== "best")
+    list.sort((a, b) => (a.subscriber_count - b.subscriber_count) * (order === "small" ? 1 : -1));
+
+  return (
+    <section className="mb-12">
+      <SectionHead
+        title="Suggested for you"
+        aside={
+          <div className="flex items-center gap-2">
+            {list.length > 1 && (
+              <Pick
+                label="Order suggestions"
+                value={order}
+                onChange={setOrder}
+                options={SUGGESTION_ORDERS}
+              />
+            )}
+            <Button variant="ghost" size="sm" onClick={onDismiss}>
+              Clear
             </Button>
           </div>
         }
       />
-
-      <section className="mb-10 surface-card p-4">
-        <h2 className="font-display text-base font-semibold mb-1">Add a competitor manually</h2>
-        <p className="text-xs text-muted-foreground mb-3">Paste a YouTube URL, @handle, or channel name — even if it's not in the suggested list.</p>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const q = manualQuery.trim();
-            if (q) setSubmittedQuery(q);
-          }}
+      <p className="mb-3 text-sm text-muted-foreground">
+        Found on {formatDay(saved.at)}, from {plural(saved.data.candidate_count, "channel")}{" "}
+        checked.
+        {saved.data.user_subs !== mySubs &&
+          " Your size has changed since then, so search again for a better fit."}
+      </p>
+      {list.length === 0 ? (
+        <Empty
+          action={
+            <Button asChild variant="outline">
+              <Link to="/projects">Edit keywords</Link>
+            </Button>
+          }
         >
-          <Input
-            placeholder="e.g. @NateHerk, https://youtube.com/@…, or 'AI automation'"
-            value={manualQuery}
-            onChange={(e) => setManualQuery(e.target.value)}
-          />
-          <Button type="submit" disabled={manualQ.isFetching || !manualQuery.trim()}>
-            {manualQ.isFetching ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Search className="w-4 h-4 mr-1" />Search</>}
-          </Button>
-        </form>
+          No channel in your size range matched your keywords. Try words a viewer would type, such
+          as a tool, a place or a dish.
+        </Empty>
+      ) : (
+        <ul className="border-t">
+          {list.map((c) => (
+            <ChannelRow key={c.channel_id} {...rowProps(c)} note={c.why_watch} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
-        {manualQ.data && (
-          <div className="mt-4">
-            {manualQ.data.results.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No channels found for "{manualQ.data.query}". Tip: paste the channel URL or @handle (e.g. <code>@VjSiddhuVlog</code>) for an exact match.
-              </p>
-            ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {manualQ.data.results.map((c) => {
-                  const isAdded = watchedIds.has(c.channel_id);
-                  return (
-                    <div key={c.channel_id} className="border rounded-lg p-3 flex gap-3">
-                      {c.thumbnail_url ? (
-                        <img src={c.thumbnail_url} alt="" className="w-10 h-10 rounded-full object-cover" />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full bg-muted" />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm truncate">{c.channel_name}</p>
-                        <p className="text-xs text-muted-foreground">{formatNumber(c.subscriber_count)} subs</p>
-                        <div className="mt-2 flex gap-2 flex-wrap">
-                          <Button
-                            size="sm"
-                            variant={isAdded ? "outline" : "default"}
-                            onClick={() => isAdded ? removeMut.mutate(c.channel_id) : addMut.mutate({ ...c, niche_tag: "manual", why_watch: "Added manually" })}
-                            disabled={addMut.isPending}
-                          >
-                            {isAdded ? <><Check className="w-3 h-3 mr-1" />Added</> : <><Plus className="w-3 h-3 mr-1" />Watchlist</>}
-                          </Button>
-                          <Link to="/teardown/$channelId" params={{ channelId: c.channel_id }}>
-                            <Button size="sm" variant="ghost">
-                              <Sparkles className="w-3 h-3 mr-1" />Teardown
-                            </Button>
-                          </Link>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+function Pick<K extends string>({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: K;
+  onChange: (v: K) => void;
+  options: Record<K, string>;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value as K)}
+      className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm sm:max-w-[13rem]"
+    >
+      {(Object.entries(options) as [K, string][]).map(([k, text]) => (
+        <option key={k} value={k}>
+          {text}
+        </option>
+      ))}
+    </select>
+  );
+}
 
+const VIDEO_ORDERS = {
+  score: "Furthest past their size",
+  views: "Most views",
+  date: "Newest",
+} as const;
 
-      {watchlist && watchlist.length > 0 && (
-        <section className="mb-10">
-          <h2 className="font-display text-lg font-semibold mb-3">Your watchlist</h2>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {watchlist.map((w) => (
-              <div key={w.id} className="surface-card p-4 flex gap-3">
-                {w.thumbnail_url ? (
-                  <img src={w.thumbnail_url} alt="" className="w-12 h-12 rounded-full object-cover" />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-muted" />
-                )}
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold truncate">{w.channel_name}</p>
-                  <p className="text-xs text-muted-foreground">{formatNumber(w.subscriber_count)} subs</p>
-                  <div className="mt-3 flex gap-2">
-                    <Link to="/teardown/$channelId" params={{ channelId: w.competitor_channel_id }}>
-                      <Button size="sm" variant="outline">
-                        <Sparkles className="w-3 h-3 mr-1" /> Teardown
-                      </Button>
-                    </Link>
-                    <Button size="sm" variant="ghost" onClick={() => removeMut.mutate(w.competitor_channel_id)}>Remove</Button>
+function WorkingNow({ hasWatchlist }: { hasWatchlist: boolean }) {
+  const videosFn = useServerFn(getWatchlistVideos);
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["watchlist-videos"],
+    queryFn: () => videosFn(),
+    enabled: hasWatchlist,
+  });
+  const [order, setOrder] = useState<keyof typeof VIDEO_ORDERS>("score");
+  const [channel, setChannel] = useState("all");
+  const [showAll, setShowAll] = useState(false);
+
+  if (!hasWatchlist) return null;
+
+  const all = data?.videos ?? [];
+  const channels = Object.fromEntries(all.map((v) => [v.channel_id, v.channel_name]));
+  const active = channel in channels ? channel : "all";
+  const list = all
+    .filter((v) => active === "all" || v.channel_id === active)
+    .sort((a, b) =>
+      order === "views"
+        ? b.views - a.views
+        : order === "date"
+          ? b.published_at.localeCompare(a.published_at)
+          : b.outlier_score - a.outlier_score,
+    );
+  const max = Math.max(...list.map((v) => v.outlier_score), 1);
+  const shown = showAll ? list : list.slice(0, 6);
+
+  return (
+    <section className="mb-12">
+      <SectionHead
+        title="Working for them right now"
+        aside={
+          all.length > 1 && (
+            <div className="flex w-full gap-2 sm:w-auto">
+              {Object.keys(channels).length > 1 && (
+                <Pick
+                  label="Show videos from"
+                  value={active}
+                  onChange={setChannel}
+                  options={{ all: "All channels", ...channels }}
+                />
+              )}
+              <Pick label="Order videos" value={order} onChange={setOrder} options={VIDEO_ORDERS} />
+            </div>
+          )
+        }
+      />
+      {isLoading ? (
+        <div className="grid gap-x-5 gap-y-8 sm:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="aspect-video rounded-md" />
+          ))}
+        </div>
+      ) : isError ? (
+        <Empty action={<Button onClick={() => refetch()}>Try again</Button>}>
+          These videos did not load.
+        </Empty>
+      ) : list.length === 0 ? (
+        <Empty>
+          Open a teardown for a channel below and its best recent videos will appear here.
+        </Empty>
+      ) : (
+        <>
+          <ul className="grid gap-x-5 gap-y-8 sm:grid-cols-2 xl:grid-cols-3">
+            {shown.map((v) => (
+              <li key={`${v.channel_id}-${v.video_id}`} className="flex flex-col">
+                <Thumb id={v.video_id} src={v.thumbnail} title={v.title} />
+                <h3 className="mt-2.5 line-clamp-2 font-sans text-[15px] font-semibold leading-snug tracking-normal">
+                  {v.title}
+                </h3>
+                <p className="mb-2.5 mt-0.5 text-[13px] text-muted-foreground">
+                  {v.channel_name}, {formatDay(v.published_at)}
+                </p>
+                <div className="mt-auto space-y-2">
+                  <SizeBar score={v.outlier_score} max={max} />
+                  <Views views={v.views} score={v.outlier_score} />
+                  <div className="flex items-center gap-1">
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/plan" search={{ idea: ideaFrom(v.title, v.channel_name) }}>
+                        Make my version
+                      </Link>
+                    </Button>
+                    <CopyIcon text={v.title} label="Copy title" />
                   </div>
                 </div>
-              </div>
+              </li>
             ))}
+          </ul>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+            <BarKey />
+            {list.length > 6 && (
+              <Button variant="outline" size="sm" onClick={() => setShowAll(!showAll)}>
+                {showAll ? "Show fewer" : `Show all ${list.length}`}
+              </Button>
+            )}
           </div>
-        </section>
+        </>
       )}
-
-      {!competitors && !isSearching && (
-        <EmptyState
-          icon={<Compass className="w-5 h-5 text-primary-foreground" />}
-          title="Let's find your peers"
-          description={
-            watchlist && watchlist.length
-              ? "Hit ‘Find competitors’ above to refresh suggestions in your niche."
-              : "Tap ‘Find competitors’ above. We'll search YouTube for channels in your niche that are 2x–5x your size."
-          }
-        />
-      )}
-
-      {competitors && (
-        <section>
-          <h2 className="font-display text-lg font-semibold mb-3">
-            Suggested competitors {competitors.length > 0 ? `(${competitors.length})` : ""}
-          </h2>
-          {competitors.length === 0 ? (
-            <EmptyState
-              title="No on-niche channels in that band"
-              description={`Nothing matched the ${result?.band_label} range for your niche. Try refining your niche keywords in Onboarding — more specific terms give better matches.`}
-            />
-          ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {competitors.map((c, index) => {
-                const isAdded = watchedIds.has(c.channel_id);
-                return (
-                  <div key={c.channel_id} className="surface-card p-5 flex flex-col">
-                    <div className="flex gap-3">
-                      {c.thumbnail_url ? (
-                        <img src={c.thumbnail_url} alt="" className="w-12 h-12 rounded-full object-cover" />
-                      ) : (
-                        <div className="w-12 h-12 rounded-full bg-muted" />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold truncate"><span className="text-primary mr-1">#{index + 1}</span>{c.channel_name}</p>
-                        <p className="text-xs text-muted-foreground">{formatNumber(c.subscriber_count)} subs · {formatNumber(c.view_count)} views</p>
-                      </div>
-                    </div>
-                    <span className="mt-3 self-start text-xs px-2 py-0.5 rounded-full bg-accent text-accent-foreground border">{c.niche_tag}</span>
-                    <p className="mt-3 text-sm text-muted-foreground flex-1">{c.why_watch}</p>
-                    <div className="mt-4 flex gap-2">
-                      <Button
-                        size="sm"
-                        variant={isAdded ? "outline" : "default"}
-                        onClick={() => isAdded ? removeMut.mutate(c.channel_id) : addMut.mutate(c)}
-                        disabled={addMut.isPending}
-                      >
-                        {isAdded ? <><Check className="w-3 h-3 mr-1" /> Added</> : <><Plus className="w-3 h-3 mr-1" /> Watchlist</>}
-                      </Button>
-                      <Link to="/teardown/$channelId" params={{ channelId: c.channel_id }}>
-                        <Button size="sm" variant="ghost">
-                          <Sparkles className="w-3 h-3 mr-1" /> Teardown
-                        </Button>
-                      </Link>
-                    </div>
-
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-    </div>
+    </section>
   );
 }

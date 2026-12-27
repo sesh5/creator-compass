@@ -1,32 +1,107 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useQuery } from "@tanstack/react-query";
-import { getTeardown } from "@/lib/teardown.functions";
-import { PageHeader, formatNumber } from "@/components/Primitives";
-import { Button } from "@/components/ui/button";
-import { Loader2, ExternalLink, TrendingUp, TrendingDown, FileText } from "lucide-react";
+import { Check, ExternalLink, Plus, RefreshCw } from "lucide-react";
+import { useEffect } from "react";
+import { toast } from "sonner";
+import {
+  Avatar,
+  BarKey,
+  CopyButton,
+  CopyIcon,
+  Empty,
+  IconButton,
+  PageHeader,
+  SizeBar,
+  Thumb,
+  Views,
+} from "@/components/Primitives";
 import { TeardownChat } from "@/components/TeardownChat";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { addToWatchlist, getWatchlist, removeFromWatchlist } from "@/lib/discovery.functions";
+import {
+  channelUrl,
+  errorText,
+  formatDay,
+  formatNumber,
+  ideaFrom,
+  thumbUrl,
+  videoUrl,
+} from "@/lib/format";
+import { getTeardown, type Teardown } from "@/lib/teardown.functions";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/teardown/$channelId")({
-  head: () => ({ meta: [{ title: "Channel teardown — CreatorArena" }, { name: "robots", content: "noindex" }] }),
+  head: () => ({
+    meta: [{ title: "Channel teardown — CreatorArena" }, { name: "robots", content: "noindex" }],
+  }),
   component: TeardownPage,
 });
 
 function TeardownPage() {
   const { channelId } = Route.useParams();
+  const qc = useQueryClient();
   const teardownFn = useServerFn(getTeardown);
-  const { data, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ["teardown", channelId],
+  const watchFn = useServerFn(getWatchlist);
+  const addFn = useServerFn(addToWatchlist);
+  const removeFn = useServerFn(removeFromWatchlist);
+
+  const queryKey = ["teardown", channelId];
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey,
     queryFn: () => teardownFn({ data: { channel_id: channelId } }),
     staleTime: 1000 * 60 * 60,
+    retry: false,
+  });
+  const { data: watchlist } = useQuery({ queryKey: ["watchlist"], queryFn: () => watchFn() });
+  const watched = watchlist?.find((w) => w.competitor_channel_id === channelId);
+
+  const refreshLists = () => {
+    qc.invalidateQueries({ queryKey: ["watchlist"] });
+    qc.invalidateQueries({ queryKey: ["watchlist-videos"] });
+  };
+
+  // A finished teardown feeds the video wall on Discover and corrects the saved subscriber count.
+  const readAt = data?.fetched_at;
+  useEffect(() => {
+    if (!readAt) return;
+    qc.invalidateQueries({ queryKey: ["watchlist"] });
+    qc.invalidateQueries({ queryKey: ["watchlist-videos"] });
+  }, [readAt, qc]);
+
+  const redo = useMutation({
+    mutationFn: () => teardownFn({ data: { channel_id: channelId, force: true } }),
+    onSuccess: (r) => qc.setQueryData(queryKey, r),
+    onError: (e) => toast.error(errorText(e, "Could not redo the teardown")),
+  });
+  const toggle = useMutation({
+    mutationFn: async () => {
+      if (watched) await removeFn({ data: { channel_id: channelId } });
+      else if (data)
+        await addFn({
+          data: {
+            channel_id: channelId,
+            channel_name: data.channel_name,
+            subscriber_count: data.subscriber_count,
+          },
+        });
+    },
+    onSuccess: refreshLists,
+    onError: (e) => toast.error(errorText(e, "Could not change your watchlist")),
   });
 
   if (isLoading) {
     return (
-      <div className="grid place-items-center min-h-[60vh]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin mx-auto text-primary" />
-          <p className="mt-4 text-muted-foreground">Watching their channel… this can take 20–30 seconds.</p>
+      <div aria-live="polite">
+        <PageHeader title={watched?.channel_name ?? "Teardown"}>
+          Reading the newest 20 uploads and working out what they have in common. The first time
+          takes up to half a minute. After that it opens straight away for a week.
+        </PageHeader>
+        <div className="grid gap-5 sm:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="aspect-video rounded-md" />
+          ))}
         </div>
       </div>
     );
@@ -34,120 +109,160 @@ function TeardownPage() {
 
   if (error || !data) {
     return (
-      <div className="surface-card p-8 text-center">
-        <p className="text-destructive font-semibold">Teardown failed</p>
-        <p className="text-sm text-muted-foreground mt-1">{(error as Error)?.message ?? "Unknown error"}</p>
-        <Button onClick={() => refetch()} className="mt-4">Try again</Button>
+      <div>
+        <PageHeader title={watched?.channel_name ?? "Teardown"} />
+        <Empty
+          action={
+            <>
+              <Button onClick={() => refetch()}>Try again</Button>
+              <Button asChild variant="outline">
+                <Link to="/discover">Back to Discover</Link>
+              </Button>
+            </>
+          }
+        >
+          {errorText(error, "The teardown did not load.")}
+        </Empty>
       </div>
     );
   }
 
-  const t = data.teardown;
-  const outliers = data.outliers;
+  const { teardown: t, outliers } = data;
+  const max = Math.max(...outliers.map((v) => v.outlier_score), 1);
+  const habits = (
+    [
+      ["Opens with", t.hook_style],
+      ["Titles", t.title_patterns],
+      ["Thumbnails", t.thumbnail_approach],
+      ["Length", t.typical_length],
+      ["Posts", t.cadence],
+      ["Subjects", (t.content_pillars ?? []).join(", ")],
+    ] as [string, string][]
+  ).filter(([, v]) => v?.trim());
 
-  return (
-    <div className="space-y-8">
-      <PageHeader
-        eyebrow="Teardown"
-        title={data.channel_name}
-        description={`${formatNumber(data.subscriber_count)} subscribers · cached for 7 days`}
-        action={
-          <Link to="/plan">
-            <Button className="brand-gradient border-0"><FileText className="w-4 h-4 mr-2" /> Plan my next video</Button>
-          </Link>
-        }
-      />
+  const asText = () =>
+    [
+      `${data.channel_name}, ${formatNumber(data.subscriber_count)} subscribers`,
+      "",
+      t.why_winning,
+      "",
+      ...habits.map(([k, v]) => `${k}: ${v}`),
+      "",
+      "Best recent videos",
+      ...outliers.map(
+        (v) => `- ${v.title} (${formatNumber(v.views)} views) ${videoUrl(v.video_id)}`,
+      ),
+    ].join("\n");
 
-      <section className="surface-card p-6">
-        <h2 className="font-display text-xl font-semibold">Why this channel is winning</h2>
-        <p className="mt-2 text-muted-foreground">{t.why_winning}</p>
-        <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
-          <Stat label="Cadence" value={t.cadence} />
-          <Stat label="Typical length" value={t.typical_length} />
-          <Stat label="Hook style" value={t.hook_style} />
-          <Stat label="Title patterns" value={t.title_patterns} />
-          <Stat label="Thumbnails" value={t.thumbnail_approach} />
-        </div>
-        {t.content_pillars?.length > 0 && (
-          <div className="mt-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Content pillars</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {t.content_pillars.map((p) => (
-                <span key={p} className="px-3 py-1 rounded-full text-sm bg-accent text-accent-foreground border">{p}</span>
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-
-      <section className="grid md:grid-cols-2 gap-4">
-        <BestWorst icon={<TrendingUp className="w-4 h-4" />} label="Best video" video={t.best_video} variant="success" />
-        <BestWorst icon={<TrendingDown className="w-4 h-4" />} label="Worst video" video={t.worst_video} variant="destructive" />
-      </section>
-
-      <section>
-        <h2 className="font-display text-xl font-semibold mb-3">Top outliers</h2>
-        <p className="text-sm text-muted-foreground mb-4">Outlier score = video views ÷ subscriber count. Anything &gt; 1.0 is a breakout.</p>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {outliers.map((v) => (
-            <button
-              key={v.video_id}
-              type="button"
-              onClick={() => window.open(`https://youtube.com/watch?v=${v.video_id}`, "_blank", "noopener,noreferrer")}
-              className="surface-card overflow-hidden hover:shadow-lg transition-shadow text-left"
-            >
-              {v.thumbnail && <img src={v.thumbnail} alt="" className="w-full aspect-video object-cover" />}
-              <div className="p-4">
-                <p className="font-medium text-sm line-clamp-2">{v.title}</p>
-                <div className="mt-3 flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">{formatNumber(v.views)} views</span>
-                  <span className="px-2 py-0.5 rounded-full bg-success/15 text-success font-semibold">{v.outlier_score}x</span>
-                </div>
-              </div>
-            </button>
-          ))}
-
-        </div>
-        <div className="mt-4 text-right">
-          <Button variant="ghost" size="sm" onClick={() => refetch()} disabled={isFetching}>
-            {isFetching ? "Refreshing…" : "Refresh teardown"}
-          </Button>
-        </div>
-      </section>
-
-      <TeardownChat channelId={channelId} channelName={data.channel_name} />
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">{label}</p>
-      <p className="mt-1">{value}</p>
+      <PageHeader
+        title={
+          <span className="flex items-center gap-3">
+            {watched && (
+              <Avatar src={watched.thumbnail_url} name={data.channel_name} className="h-11 w-11" />
+            )}
+            {data.channel_name}
+          </span>
+        }
+        action={
+          <>
+            <Button
+              variant={watched ? "secondary" : "default"}
+              onClick={() => toggle.mutate()}
+              disabled={toggle.isPending || !watchlist}
+              aria-pressed={!!watched}
+            >
+              {watched ? <Check /> : <Plus />}
+              {watched ? "Saved" : "Save channel"}
+            </Button>
+            <CopyButton text={asText}>Copy</CopyButton>
+            <IconButton label="Open channel on YouTube" variant="outline" asChild>
+              <a href={channelUrl(data.channel_id)} target="_blank" rel="noreferrer">
+                <ExternalLink />
+              </a>
+            </IconButton>
+            <IconButton
+              label={redo.isPending ? "Reading the channel again" : "Read the channel again"}
+              variant="outline"
+              onClick={() => redo.mutate()}
+              disabled={redo.isPending}
+            >
+              <RefreshCw className={cn(redo.isPending && "animate-spin")} />
+            </IconButton>
+          </>
+        }
+      >
+        {formatNumber(data.subscriber_count)} subscribers. Read on {formatDay(data.fetched_at)} from
+        the newest 20 uploads.
+      </PageHeader>
+
+      <div className="grid gap-x-14 gap-y-12 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-12">
+          <section>
+            <h2 className="sr-only">Why it works</h2>
+            <p className="max-w-[60ch] text-[19px] leading-[1.5]">{t.why_winning}</p>
+            <dl className="mt-7 grid gap-x-10 gap-y-5 sm:grid-cols-2">
+              {habits.map(([k, v]) => (
+                <div key={k}>
+                  <dt className="text-sm text-muted-foreground">{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <section>
+            <h2>Best recent videos</h2>
+            <ul className="mt-4 grid gap-x-5 gap-y-8 sm:grid-cols-2">
+              {outliers.map((v) => (
+                <li key={v.video_id} className="flex flex-col">
+                  <Thumb id={v.video_id} src={v.thumbnail} title={v.title} />
+                  <h3 className="mb-2.5 mt-2.5 line-clamp-2 font-sans text-[15px] font-semibold leading-snug tracking-normal">
+                    {v.title}
+                  </h3>
+                  <div className="mt-auto space-y-2">
+                    <SizeBar score={v.outlier_score} max={max} />
+                    <Views views={v.views} score={v.outlier_score} />
+                    <div className="flex items-center gap-1">
+                      <Button asChild size="sm" variant="outline">
+                        <Link to="/plan" search={{ idea: ideaFrom(v.title, data.channel_name) }}>
+                          Make my version
+                        </Link>
+                      </Button>
+                      <CopyIcon text={v.title} label="Copy title" />
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-6">
+              <BarKey />
+            </div>
+          </section>
+
+          <section className="grid gap-8 md:grid-cols-2">
+            <Extreme label="Why the best one worked" video={t.best_video} />
+            <Extreme label="Why the weakest one did not" video={t.worst_video} />
+          </section>
+        </div>
+
+        <TeardownChat channelId={channelId} channelName={data.channel_name} />
+      </div>
     </div>
   );
 }
 
-function BestWorst({ icon, label, video, variant }: { icon: React.ReactNode; label: string; video: { title: string; video_id: string; views: number; why: string }; variant: "success" | "destructive" }) {
+function Extreme({ label, video: v }: { label: string; video: Teardown["best_video"] }) {
   return (
-    <div className="surface-card p-5">
-      <div className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-1 rounded-full ${variant === "success" ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive"}`}>
-        {icon} {label}
-      </div>
-      <h3 className="mt-3 font-semibold">{video.title}</h3>
-      <p className="text-xs text-muted-foreground mt-1">{formatNumber(video.views)} views</p>
-      <p className="mt-3 text-sm text-muted-foreground">{video.why}</p>
-      {video.video_id && (
-        <button
-          type="button"
-          onClick={() => window.open(`https://youtube.com/watch?v=${video.video_id}`, "_blank", "noopener,noreferrer")}
-          className="mt-3 inline-flex items-center text-xs text-primary hover:underline"
-        >
-          Watch <ExternalLink className="w-3 h-3 ml-1" />
-        </button>
-
+    <div>
+      <h2>{label}</h2>
+      {v.video_id && (
+        <Thumb id={v.video_id} src={thumbUrl(v.video_id)} title={v.title} className="mt-3" />
       )}
+      <p className="mt-2.5 font-semibold leading-snug">{v.title}</p>
+      <p className="text-[13px] text-muted-foreground">{formatNumber(v.views)} views</p>
+      {v.why && <p className="mt-2">{v.why}</p>}
     </div>
   );
 }

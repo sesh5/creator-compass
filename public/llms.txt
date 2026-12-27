@@ -1,9 +1,9 @@
 # CreatorArena
 
-> AI co-pilot for new YouTube creators (0–1,000 subs). Watches what's outperforming in your niche, tells you exactly what to film this week, and tracks whether each video actually grew your channel.
+> For people starting a YouTube channel. It finds channels on the same subject that are a little bigger, shows which of their videos got more views than the channel has subscribers, writes five video ideas from them, and tracks how the finished videos do.
 
-CreatorArena turns competitor intelligence into a concrete weekly content plan — five video concepts with hooks, titles, thumbnail briefs, and target keywords — then measures whether each shipped video grew the channel so the AI keeps learning what works for that creator.
+Each idea has an opening line, three titles, a thumbnail to shoot, a target keyword and the reason to make it now. Results from published videos go into the next set of ideas.
 
 ## Pages
 
-- [Home](/): Product overview, who it's for, and how the weekly plan → measurement loop works.
+- [Home](/): what it does, with a real channel as the example.

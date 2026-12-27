@@ -1,257 +1,205 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useQuery } from "@tanstack/react-query";
-import { getProjectAnalytics } from "@/lib/analytics.functions";
-import { PageHeader, EmptyState, formatNumber } from "@/components/Primitives";
-import { Skeleton } from "@/components/ui/skeleton";
+import { BarKey, Empty, PageHeader, SizeBar, Thumb, Views } from "@/components/Primitives";
 import { Button } from "@/components/ui/button";
-import { BarChart3, ExternalLink, Sparkles, TrendingUp } from "lucide-react";
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/components/ui/chart";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Skeleton } from "@/components/ui/skeleton";
+import { getProjectAnalytics } from "@/lib/analytics.functions";
+import { formatNumber, formatTimes, plural, thumbUrl } from "@/lib/format";
+import { useProfile } from "@/lib/use-project";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
-  head: () => ({ meta: [{ title: "Analytics — CreatorArena" }, { name: "robots", content: "noindex" }] }),
+  head: () => ({
+    meta: [{ title: "Analytics — CreatorArena" }, { name: "robots", content: "noindex" }],
+  }),
   component: AnalyticsPage,
 });
 
-const chartConfig = {
-  avgViews: { label: "Avg views", color: "hsl(var(--primary))" },
-} satisfies ChartConfig;
+type Data = Extract<Awaited<ReturnType<typeof getProjectAnalytics>>, { hasProject: true }>;
 
 function AnalyticsPage() {
   const fn = useServerFn(getProjectAnalytics);
-  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["project-analytics"], queryFn: () => fn() });
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["project-analytics"],
+    queryFn: () => fn(),
+  });
+  const { data: profile } = useProfile();
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Analytics"
-        title="What's Working"
-        description="Aggregate growth signals across your active project — see where ideas convert and which topics earn the most views."
-      />
-
+      <PageHeader title="Analytics">
+        {profile?.active_project
+          ? `Which subjects earn you views, and how many ideas you actually film, for ${profile.active_project.name}.`
+          : "Which subjects earn you views, and how many ideas you actually film."}
+      </PageHeader>
       {isLoading ? (
-        <LoadingSkeleton />
+        <div className="space-y-6">
+          <Skeleton className="h-20 rounded-md" />
+          <Skeleton className="h-64 rounded-md" />
+        </div>
       ) : isError ? (
-        <EmptyState
-          icon={<BarChart3 className="w-5 h-5 text-primary-foreground" />}
-          title="Couldn't load analytics"
-          description="Something went wrong loading your project stats."
-          action={<Button onClick={() => refetch()}>Try again</Button>}
-        />
-      ) : !data || data.hasProject === false ? (
-        <EmptyState
-          icon={<Sparkles className="w-5 h-5 text-primary-foreground" />}
-          title="No active project"
-          description="Create or pick a project from the switcher to see analytics."
-        />
+        <Empty action={<Button onClick={() => refetch()}>Try again</Button>}>
+          These numbers did not load.
+        </Empty>
+      ) : !data?.hasProject ? (
+        <Empty
+          action={
+            <Button asChild>
+              <Link to="/projects">Create a project</Link>
+            </Button>
+          }
+        >
+          There is no project to report on.
+        </Empty>
       ) : (
-        <Content data={data} />
+        <Report data={data} />
       )}
     </div>
   );
 }
 
-function Content({ data }: { data: Extract<Awaited<ReturnType<typeof getProjectAnalytics>>, { hasProject: true }> }) {
-  const { funnel, totals, keywords, greatestHits } = data;
-  const hasMeasured = funnel.measured > 0;
-  const hasSuggested = funnel.suggested > 0;
+function Report({ data: { funnel, totals, keywords, greatestHits } }: { data: Data }) {
+  if (!funnel.suggested && !totals.measuredCount) {
+    return (
+      <Empty
+        action={
+          <Button asChild>
+            <Link to="/plan">Write my first plan</Link>
+          </Button>
+        }
+      >
+        Numbers appear once you have ideas and have published at least one video.
+      </Empty>
+    );
+  }
+  const maxViews = Math.max(...keywords.map((k) => k.avgViews), 1);
+  const maxScore = Math.max(...greatestHits.map((h) => h.outlier_score ?? 0), 1);
 
   return (
-    <div className="space-y-10">
-      {/* 1. Idea funnel */}
-      <section>
-        <SectionTitle title="Idea funnel" subtitle="How ideas move from suggestion to measured outcome." />
-        {!hasSuggested ? (
-          <EmptyState
-            icon={<Sparkles className="w-5 h-5 text-primary-foreground" />}
-            title="No ideas yet"
-            description="Generate ideas on the What to make page to start filling the funnel."
-            action={<Link to="/plan"><Button>Go to What to make</Button></Link>}
-          />
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <StatCard label="Suggested" value={formatNumber(funnel.suggested)} />
-            <StatCard label="Made" value={formatNumber(funnel.made)} />
-            <StatCard label="Measured" value={formatNumber(funnel.measured)} />
-            <StatCard label="Made rate" value={pct(funnel.madeRate)} hint="made / suggested" />
-            <StatCard label="Measured rate" value={pct(funnel.measuredRate)} hint="measured / made" />
+    <div className="space-y-12">
+      {funnel.suggested > 0 && (
+        <section>
+          <h2>
+            You have filmed {funnel.made} of {plural(funnel.suggested, "idea")}
+          </h2>
+          <div className="mt-3 h-3 bg-secondary" aria-hidden="true">
+            <div className="h-full bg-foreground" style={{ width: `${funnel.madeRate * 100}%` }} />
           </div>
-        )}
-      </section>
+          <p className="mt-2.5 text-muted-foreground">
+            {funnel.made === 0
+              ? "Film one, then paste its link on the idea to start seeing what works."
+              : `That is ${Math.round(funnel.madeRate * 100)}%.${funnel.measured < funnel.made ? ` ${funnel.made - funnel.measured} of them still waiting for view counts.` : ""}`}
+          </p>
+        </section>
+      )}
 
-      {/* 2. Outcome totals */}
-      <section>
-        <SectionTitle title="Outcome totals" subtitle="Across measured videos in this project." />
-        {!hasMeasured ? (
-          <MeasuredEmpty />
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <BigStat label="Total views" value={formatNumber(totals.totalViews)} />
-            <BigStat label="Subs gained" value={`+${formatNumber(totals.totalSubsGained)}`} />
-            <BigStat
-              label="Avg outlier"
-              value={totals.avgOutlier != null ? `${totals.avgOutlier.toFixed(2)}x` : "—"}
+      {totals.measuredCount === 0 ? (
+        <Empty
+          action={
+            <>
+              <Button asChild>
+                <Link to="/plan">Go to my ideas</Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link to="/results">Add a video I already published</Link>
+              </Button>
+            </>
+          }
+        >
+          There are no video numbers to compare yet. One linked video is enough to begin.
+        </Empty>
+      ) : (
+        <>
+          <dl className="grid gap-x-10 gap-y-4 border-y py-5 sm:grid-cols-[auto_auto_1fr]">
+            <Figure label="Views in total" value={formatNumber(totals.totalViews)} />
+            <Figure
+              label="Average, against your subscriber count"
+              value={formatTimes(totals.avgOutlier)}
             />
-          </div>
-        )}
-      </section>
+            <Figure
+              label="New subscribers since your first tracked video"
+              value={
+                totals.channelGrowth == null
+                  ? "Link your channel"
+                  : totals.channelGrowth.toLocaleString("en")
+              }
+            />
+          </dl>
 
-      {/* 3. What to make more of */}
-      <section>
-        <SectionTitle title="What to make more of" subtitle="Average views per concept, grouped by target keyword." />
-        {!hasMeasured || keywords.length === 0 ? (
-          <MeasuredEmpty />
-        ) : (
-          <div className="surface-card p-4 sm:p-6">
-            <ChartContainer config={chartConfig} className="w-full h-[320px] sm:h-[380px] aspect-auto">
-              <BarChart data={keywords} layout="vertical" margin={{ left: 8, right: 24, top: 8, bottom: 8 }}>
-                <CartesianGrid horizontal={false} strokeDasharray="3 3" />
-                <XAxis type="number" tickFormatter={(v) => formatNumber(Number(v))} />
-                <YAxis
-                  type="category"
-                  dataKey="keyword"
-                  width={120}
-                  tick={{ fontSize: 12 }}
-                  interval={0}
-                />
-                <ChartTooltip
-                  content={
-                    <ChartTooltipContent
-                      formatter={(value, _name, item) => (
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-muted-foreground text-xs">Avg views</span>
-                          <span className="font-mono font-medium tabular-nums">
-                            {formatNumber(Number(value))}
-                          </span>
-                          <span className="text-muted-foreground text-xs mt-1">
-                            {(item.payload as { count: number }).count} concept
-                            {(item.payload as { count: number }).count === 1 ? "" : "s"}
-                          </span>
-                        </div>
-                      )}
-                    />
-                  }
-                />
-                <Bar dataKey="avgViews" fill="var(--color-avgViews)" radius={[0, 6, 6, 0]} />
-              </BarChart>
-            </ChartContainer>
-          </div>
-        )}
-      </section>
-
-      {/* 4. Greatest hits */}
-      <section>
-        <SectionTitle title="Greatest hits" subtitle="Your measured concepts, ranked by views." />
-        {!hasMeasured || greatestHits.length === 0 ? (
-          <MeasuredEmpty />
-        ) : (
-          <div className="surface-card divide-y">
-            {greatestHits.map((h, i) => (
-              <div key={h.id} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
-                <div className="flex items-start gap-3 flex-1 min-w-0">
-                  <span className="font-display font-bold text-lg text-muted-foreground w-6 shrink-0 tabular-nums">
-                    {i + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-display font-semibold truncate">{h.hook}</p>
-                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span>
-                        <span className="text-foreground font-medium">{formatNumber(h.views)}</span> views
-                      </span>
-                      <span>
-                        <span className="text-foreground font-medium">
-                          {h.subs_gained != null ? `+${formatNumber(h.subs_gained)}` : "—"}
-                        </span>{" "}
-                        subs
-                      </span>
-                      <span>
-                        <span className="text-foreground font-medium">
-                          {h.outlier_score != null ? `${h.outlier_score.toFixed(2)}x` : "—"}
-                        </span>{" "}
-                        outlier
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                {h.video_url && (
-                  <a
-                    href={h.video_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-sm text-primary hover:underline shrink-0"
+          {keywords.length > 0 && (
+            <section>
+              <h2>Average views by keyword</h2>
+              <ul className="mt-3">
+                {keywords.map((k) => (
+                  <li
+                    key={k.keyword}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2 sm:grid-cols-[14rem_minmax(0,1fr)_9rem]"
                   >
-                    Watch <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+                    <span className="truncate font-medium" title={k.keyword}>
+                      {k.keyword}
+                    </span>
+                    <span
+                      className="order-last col-span-2 h-3 sm:order-none sm:col-span-1"
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="block h-full bg-foreground"
+                        style={{ width: `${Math.max(0.5, (k.avgViews / maxViews) * 100)}%` }}
+                      />
+                    </span>
+                    <span className="text-right text-sm text-muted-foreground">
+                      <span className="font-semibold text-foreground">
+                        {formatNumber(k.avgViews)}
+                      </span>
+                      , {plural(k.count, "video")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="outline" size="sm" className="mt-3">
+                <Link to="/plan" search={{ idea: `Another video about ${keywords[0].keyword}` }}>
+                  Plan another about {keywords[0].keyword}
+                </Link>
+              </Button>
+            </section>
+          )}
+
+          <section>
+            <h2>Your videos by views</h2>
+            <ol className="mt-3 border-t">
+              {greatestHits.map((h) => (
+                <li
+                  key={h.id}
+                  className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2.5 border-b py-3 md:grid-cols-[7rem_minmax(0,1fr)_17rem]"
+                >
+                  {h.video_id ? (
+                    <Thumb id={h.video_id} src={thumbUrl(h.video_id)} title={h.hook} />
+                  ) : (
+                    <span className="aspect-video rounded-md bg-secondary" />
+                  )}
+                  <p className="line-clamp-2 font-semibold leading-snug">{h.hook}</p>
+                  <div className="col-span-2 space-y-2 md:col-span-1">
+                    <SizeBar score={h.outlier_score ?? 0} max={maxScore} />
+                    <Views views={h.views} score={h.outlier_score} />
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-4">
+              <BarKey />
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }
 
-function SectionTitle({ title, subtitle }: { title: string; subtitle?: string }) {
+function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <div className="mb-3">
-      <h2 className="font-display text-xl font-semibold">{title}</h2>
-      {subtitle && <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>}
+    <div>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="font-display text-xl font-bold">{value}</dd>
     </div>
   );
-}
-
-function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="surface-card p-4">
-      <p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">{label}</p>
-      <p className="mt-1 font-display text-2xl font-bold">{value}</p>
-      {hint && <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">{hint}</p>}
-    </div>
-  );
-}
-
-function BigStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="surface-card p-6">
-      <p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">{label}</p>
-      <p className="mt-2 font-display text-3xl sm:text-4xl font-bold">{value}</p>
-    </div>
-  );
-}
-
-function MeasuredEmpty() {
-  return (
-    <EmptyState
-      icon={<TrendingUp className="w-5 h-5 text-primary-foreground" />}
-      title="No measured videos yet"
-      description="Make and measure your first suggested video to start tracking growth."
-      action={<Link to="/results"><Button variant="outline">Go to Results</Button></Link>}
-    />
-  );
-}
-
-function LoadingSkeleton() {
-  return (
-    <div className="space-y-8">
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-24" />)}
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-28" />)}
-      </div>
-      <Skeleton className="h-80" />
-      <Skeleton className="h-64" />
-    </div>
-  );
-}
-
-function pct(v: number) {
-  return `${Math.round(v * 100)}%`;
 }

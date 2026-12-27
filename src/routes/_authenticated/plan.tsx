@@ -1,18 +1,31 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { generateConceptsFromIdea, generatePlan, getLatestPlan, getOutcomes, markConceptMade } from "@/lib/plan.functions";
-import { getMyProfile } from "@/lib/profile.functions";
+import { Check, Loader2, Plus } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { CopyButton, CopyIcon, Empty, PageHeader, Thumb } from "@/components/Primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { PageHeader, EmptyState } from "@/components/Primitives";
-import { FileText, Loader2, Sparkles, Copy, Check, Video, Trophy, Lightbulb } from "lucide-react";
-import { toast } from "sonner";
-import { useState } from "react";
-import type { Concept, IdeaAnalysis } from "@/lib/plan.functions";
+import { errorText, formatDay, formatNumber, formatTimes, plural, thumbUrl } from "@/lib/format";
+import {
+  generateConceptsFromIdea,
+  generatePlan,
+  getOutcomes,
+  getPlans,
+  markConceptMade,
+  saveConcept,
+  untrackVideo,
+  type Concept,
+  type IdeaAnalysis,
+} from "@/lib/plan.functions";
+import { useProfile } from "@/lib/use-project";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/plan")({
+  validateSearch: (s: Record<string, unknown>): { idea?: string } =>
+    typeof s.idea === "string" && s.idea ? { idea: s.idea.slice(0, 300) } : {},
   head: () => ({
     meta: [
       { title: "What to make next — CreatorArena" },
@@ -36,256 +49,437 @@ export const Route = createFileRoute("/_authenticated/plan")({
   component: PlanPage,
 });
 
+type Outcome = Awaited<ReturnType<typeof getOutcomes>>[number];
+
+const asText = (c: Concept, n: number) =>
+  [
+    `${n}. ${c.hook}`,
+    "",
+    "Titles",
+    ...c.titles.map((t) => `- ${t}`),
+    "",
+    `Thumbnail: ${c.thumbnail_brief}`,
+    `Keyword: ${c.target_keyword}`,
+    `Why now: ${c.why_now}`,
+  ].join("\n");
+
 function PlanPage() {
   const qc = useQueryClient();
-  const planFn = useServerFn(getLatestPlan);
+  const plansFn = useServerFn(getPlans);
   const generateFn = useServerFn(generatePlan);
   const outcomesFn = useServerFn(getOutcomes);
   const markFn = useServerFn(markConceptMade);
+  const untrackFn = useServerFn(untrackVideo);
+  const [planId, setPlanId] = useState<string | null>(null);
 
-  const { data: plan } = useQuery({ queryKey: ["plan"], queryFn: () => planFn() });
+  const { data: plans } = useQuery({ queryKey: ["plans"], queryFn: () => plansFn() });
   const { data: outcomes } = useQuery({ queryKey: ["outcomes"], queryFn: () => outcomesFn() });
+  const plan = plans?.find((p) => p.id === planId) ?? plans?.[0];
+  const concepts = (plan?.concepts_json as Concept[] | undefined) ?? [];
 
-  const generateMut = useMutation({
+  const refreshResults = () => {
+    qc.invalidateQueries({ queryKey: ["outcomes"] });
+    qc.invalidateQueries({ queryKey: ["project-analytics"] });
+  };
+
+  const generate = useMutation({
     mutationFn: () => generateFn(),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["plan"] });
-      qc.invalidateQueries({ queryKey: ["outcomes"] });
-      toast.success("Fresh plan ready!");
+      setPlanId(null);
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      refreshResults();
     },
-    onError: (e: any) => toast.error(e?.message ?? "Generation failed"),
+    onError: (e) => toast.error(errorText(e, "The plan could not be written. Try again.")),
   });
-
-  const markMut = useMutation({
+  const mark = useMutation({
     mutationFn: (v: { outcome_id: string; video_url: string }) => markFn({ data: v }),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["outcomes"] });
-      const title = r.video_title ? `"${r.video_title}"` : "your video";
-      toast.success(
-        r.measured
-          ? `Locked in: ${title} — stats are live on Results.`
-          : `Locked in: ${title}. We'll measure it shortly.`,
-      );
+      refreshResults();
+      toast(`Tracking ${r.video_title}`);
     },
-    onError: (e: any) => toast.error(e?.message ?? "Failed"),
+    onError: (e) => toast.error(errorText(e, "Could not link that video")),
   });
-
-  const concepts = (plan?.concepts_json as Concept[] | undefined) ?? [];
+  const untrack = useMutation({
+    mutationFn: (outcome_id: string) => untrackFn({ data: { outcome_id } }),
+    onSuccess: refreshResults,
+    onError: (e) => toast.error(errorText(e, "Could not unlink that video")),
+  });
 
   return (
     <div>
       <PageHeader
-        eyebrow="Step 2"
-        title="What to make next"
-        description="Five videos to film this week, based on what's outperforming in your niche."
+        title="What to make"
         action={
-          <Button onClick={() => generateMut.mutate()} disabled={generateMut.isPending} className="brand-gradient border-0">
-            {generateMut.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Generating</> : <><Sparkles className="w-4 h-4 mr-2" />{plan ? "Generate new plan" : "Generate plan"}</>}
+          <Button
+            variant={plan ? "outline" : "default"}
+            onClick={() => generate.mutate()}
+            disabled={generate.isPending}
+          >
+            {generate.isPending && <Loader2 className="animate-spin" />}
+            {generate.isPending
+              ? "Writing five ideas"
+              : plan
+                ? "Write five new ideas"
+                : "Write my first plan"}
           </Button>
         }
-      />
+      >
+        Ideas built on what is working for the channels you watch, and on how your own videos did.
+      </PageHeader>
 
       <IdeaPitcher />
 
-
-      {!plan && !generateMut.isPending && (
-        <EmptyState
-          icon={<FileText className="w-5 h-5 text-primary-foreground" />}
-          title="No plan yet"
-          description="Hit ‘Generate plan’ above. For best results, add a few competitors to your watchlist first."
+      {plans && !plan && !generate.isPending && (
+        <Empty
           action={
-            <Link to="/discover">
-              <Button variant="outline">Find competitors first</Button>
-            </Link>
+            <Button asChild variant="outline">
+              <Link to="/discover">Choose channels to learn from</Link>
+            </Button>
           }
-        />
+        >
+          No plan yet. The ideas are better when you have saved a few channels and opened their
+          teardowns, because the plan is written from their best videos.
+        </Empty>
       )}
 
       {plan && (
-        <div className="space-y-4">
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3">
+            <h2>{plural(concepts.length, "idea")}</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              {plans!.length > 1 && (
+                <select
+                  aria-label="Choose a plan"
+                  value={plan.id}
+                  onChange={(e) => setPlanId(e.target.value)}
+                  className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                >
+                  {plans!.map((p, i) => (
+                    <option key={p.id} value={p.id}>
+                      {i === 0 ? "Latest, " : ""}
+                      {new Date(p.created_at).toLocaleString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <CopyButton
+                size="sm"
+                text={() => concepts.map((c, i) => asText(c, i + 1)).join("\n\n\n")}
+              >
+                Copy all
+              </CopyButton>
+            </div>
+          </div>
           {concepts.map((c, i) => {
-            const outcome = (outcomes ?? []).find((o) => o.content_plan_id === plan.id && o.concept_index === i);
+            const outcome = outcomes?.find(
+              (o) => o.content_plan_id === plan.id && o.concept_index === i,
+            );
             return (
-              <ConceptCard
-                key={i}
-                concept={c}
-                index={i}
-                outcome={outcome}
-                onMark={(video_url) => markMut.mutate({ outcome_id: outcome!.id, video_url })}
-              />
+              <Idea key={`${plan.id}-${i}`} concept={c} number={i + 1}>
+                {outcome && (
+                  <Publish
+                    outcome={outcome}
+                    busy={
+                      (mark.isPending && mark.variables?.outcome_id === outcome.id) ||
+                      (untrack.isPending && untrack.variables === outcome.id)
+                    }
+                    onLink={(video_url) => mark.mutate({ outcome_id: outcome.id, video_url })}
+                    onUnlink={() => untrack.mutate(outcome.id)}
+                  />
+                )}
+              </Idea>
             );
           })}
-          <div className="text-center">
-            <Link to="/results">
-              <Button variant="outline" size="sm"><Trophy className="w-4 h-4 mr-2" /> See results so far</Button>
-            </Link>
-          </div>
-        </div>
+        </section>
       )}
     </div>
   );
 }
 
-function ConceptCard({ concept, index, outcome, onMark }: { concept: Concept; index: number; outcome?: any; onMark: (url: string) => void }) {
-  const [videoUrl, setVideoUrl] = useState("");
-  const [copied, setCopied] = useState(false);
-  const isMade = outcome?.status === "made" || outcome?.status === "measured";
-
-  const copy = () => {
-    const text = `Concept ${index + 1}\nHook: ${concept.hook}\nTitles:\n${concept.titles.map((t) => `- ${t}`).join("\n")}\nThumbnail: ${concept.thumbnail_brief}\nTarget keyword: ${concept.target_keyword}\nWhy now: ${concept.why_now}`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-    toast.success("Plan copied");
-  };
-
+function Idea({
+  concept: c,
+  number,
+  children,
+}: {
+  concept: Concept;
+  number: number;
+  children?: ReactNode;
+}) {
   return (
-    <div className="surface-card p-5 sm:p-6">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg brand-gradient grid place-items-center text-primary-foreground font-bold text-sm">{index + 1}</div>
-          <span className="text-xs px-2 py-0.5 rounded-full bg-accent text-accent-foreground border">{concept.target_keyword}</span>
-          {isMade && <span className="text-xs px-2 py-0.5 rounded-full bg-success/15 text-success font-semibold">Made ✓</span>}
-        </div>
-        <Button size="sm" variant="ghost" onClick={copy} aria-label="Copy concept details">
-          {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-        </Button>
-      </div>
-
-      <h3 className="mt-4 font-display text-lg font-semibold">{concept.hook}</h3>
-
-      <div className="mt-4 grid md:grid-cols-2 gap-4">
+    <article className="border-t py-7">
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Title options</p>
-          <ul className="mt-2 space-y-1.5 text-sm">
-            {concept.titles.map((t, j) => (
-              <li key={j} className="flex gap-2"><span className="text-muted-foreground">{j + 1}.</span><span>{t}</span></li>
+          <p className="mb-1 text-sm text-muted-foreground">Opening line</p>
+          <h3 className="max-w-[46ch] text-[21px] font-bold leading-[1.28]">{c.hook}</h3>
+        </div>
+        <CopyIcon text={asText(c, number)} label="Copy this idea" />
+      </div>
+      <div className="mt-5 grid gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
+        <div>
+          <p className="flex justify-between pr-9 text-sm text-muted-foreground">
+            <span>Titles to choose from</span>
+            <span>Characters</span>
+          </p>
+          <ul className="mt-1">
+            {c.titles.map((t) => (
+              <li
+                key={t}
+                className="flex items-center justify-between gap-3 border-b last:border-0"
+              >
+                <span className="py-1.5 font-medium">{t}</span>
+                <span className="flex shrink-0 items-center">
+                  <span
+                    title={`${t.length} characters. YouTube allows 100.`}
+                    className={cn(
+                      "text-[13px]",
+                      t.length > 100 ? "font-semibold text-destructive" : "text-muted-foreground",
+                    )}
+                  >
+                    {t.length}
+                  </span>
+                  <CopyIcon text={t} label="Copy title" />
+                </span>
+              </li>
             ))}
           </ul>
         </div>
-        <div className="space-y-3">
+        <dl className="space-y-3.5">
           <div>
-            <p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Thumbnail brief</p>
-            <p className="mt-1 text-sm">{concept.thumbnail_brief}</p>
+            <dt className="text-sm text-muted-foreground">Thumbnail</dt>
+            <dd>{c.thumbnail_brief}</dd>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Why now</p>
-            <p className="mt-1 text-sm text-muted-foreground">{concept.why_now}</p>
+            <dt className="text-sm text-muted-foreground">Why now</dt>
+            <dd>{c.why_now}</dd>
           </div>
-        </div>
+          <div>
+            <dt className="text-sm text-muted-foreground">Keyword</dt>
+            <dd>
+              <a
+                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(c.target_keyword)}`}
+                target="_blank"
+                rel="noreferrer"
+                title="See what already ranks on YouTube"
+                className="link"
+              >
+                {c.target_keyword}
+              </a>
+            </dd>
+          </div>
+        </dl>
       </div>
-
-      {!isMade && outcome && (
-        <div className="mt-5 pt-5 border-t flex flex-col sm:flex-row gap-2">
-          <Input
-            placeholder="Paste the YouTube URL when you've made it"
-            value={videoUrl}
-            onChange={(e) => setVideoUrl(e.target.value)}
-          />
-          <Button onClick={() => { if (videoUrl) onMark(videoUrl); }} disabled={!videoUrl}>
-            <Video className="w-4 h-4 mr-2" /> I made this
-          </Button>
-        </div>
-      )}
-
-      {isMade && outcome?.video_url && (
-        <div className="mt-5 pt-5 border-t flex flex-wrap items-center justify-between gap-3 text-sm">
-          <a href={outcome.video_url} target="_blank" rel="noreferrer" className="text-primary hover:underline truncate max-w-xs">
-            {outcome.video_url}
-          </a>
-          <div className="flex gap-4 text-xs text-muted-foreground">
-            <span>Views: <strong className="text-foreground">{outcome.views?.toLocaleString() ?? "measuring…"}</strong></span>
-            {outcome.outlier_score != null && (
-              <span>Outlier: <strong className="text-foreground">{outcome.outlier_score}x</strong></span>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
+      {children}
+    </article>
   );
 }
 
-function IdeaPitcher() {
-  const ideaFn = useServerFn(generateConceptsFromIdea);
-  const profileFn = useServerFn(getMyProfile);
-  const { data: profile } = useQuery({ queryKey: ["profile"], queryFn: () => profileFn() });
-  const activeProjectId = (profile as any)?.active_project?.id ?? null;
-
-  const [idea, setIdea] = useState("");
-  const [count, setCount] = useState(3);
-  const qc = useQueryClient();
-
-  const cacheKey = ["idea-analysis", activeProjectId] as const;
-  const cached = qc.getQueryData<{ analysis: IdeaAnalysis; concepts: Concept[] }>(cacheKey as any);
-
-  const mut = useMutation({
-    mutationFn: (v: { idea: string; count: number }) => ideaFn({ data: v }),
-    onSuccess: (r) => qc.setQueryData(cacheKey as any, r),
-    onError: (e: any) => toast.error(e?.message ?? "Failed to analyze idea"),
-  });
-
-  const result = (mut.data ?? cached) as { analysis: IdeaAnalysis; concepts: Concept[] } | undefined;
-
-  return (
-    <div className="surface-card p-5 sm:p-6 mb-6">
-      <div className="flex items-center gap-2 mb-3">
-        <div className="w-8 h-8 rounded-lg brand-gradient grid place-items-center text-primary-foreground">
-          <Lightbulb className="w-4 h-4" />
+function Publish({
+  outcome: o,
+  busy,
+  onLink,
+  onUnlink,
+}: {
+  outcome: Outcome;
+  busy: boolean;
+  onLink: (url: string) => void;
+  onUnlink: () => void;
+}) {
+  const [url, setUrl] = useState("");
+  if (o.status !== "suggested" && o.video_id) {
+    return (
+      <div className="mt-6 grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-4 rounded-md bg-muted p-3 sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
+        <Thumb id={o.video_id} src={thumbUrl(o.video_id)} title={o.video_url ?? "your video"} />
+        <div>
+          <p className="font-semibold">Published {formatDay(o.marked_made_at)}</p>
+          <p className="text-sm text-muted-foreground">
+            {formatNumber(o.views)} views, {formatTimes(o.outlier_score)} your subscriber count.{" "}
+            <Link to="/results" className="link">
+              See results
+            </Link>
+          </p>
         </div>
-        <h2 className="font-display text-lg font-semibold">Pitch your own idea</h2>
-      </div>
-      <p className="text-sm text-muted-foreground mb-3">
-        Type a place, topic, or angle you're thinking about. We'll check niche fit and turn it into video concepts.
-      </p>
-      <Textarea
-        value={idea}
-        onChange={(e) => setIdea(e.target.value)}
-        placeholder="e.g. 'agentic systems using Claude Opus', 'n8n + Supabase workflows', 'self-hosted AI agents'"
-        maxLength={300}
-        className="mb-3"
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="text-xs text-muted-foreground flex items-center gap-2">
-          Concepts:
-          <select
-            value={count}
-            onChange={(e) => setCount(Number(e.target.value))}
-            className="bg-background border rounded px-2 py-1 text-sm"
-          >
-            {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-        </label>
         <Button
-          onClick={() => mut.mutate({ idea: idea.trim(), count })}
-          disabled={mut.isPending || idea.trim().length < 3}
-          className="brand-gradient border-0"
+          variant="ghost"
+          size="sm"
+          onClick={onUnlink}
+          disabled={busy}
+          className="col-start-2 justify-self-start sm:col-start-3"
         >
-          {mut.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Analyzing</> : <><Sparkles className="w-4 h-4 mr-2" />Analyze & suggest</>}
+          Unlink video
         </Button>
       </div>
+    );
+  }
+  return (
+    <form
+      className="mt-6 flex max-w-xl gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (url.trim()) onLink(url.trim());
+      }}
+    >
+      <Input
+        aria-label="Link to the video you published from this idea"
+        placeholder="Published it? Paste the video link"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+      />
+      <Button type="submit" variant="outline" disabled={busy || !url.trim()}>
+        {busy ? "Checking" : "Track it"}
+      </Button>
+    </form>
+  );
+}
+
+type Pitch = { analysis: IdeaAnalysis; concepts: Concept[] };
+
+function IdeaPitcher() {
+  const qc = useQueryClient();
+  const { idea: fromLink } = Route.useSearch();
+  const ideaFn = useServerFn(generateConceptsFromIdea);
+  const saveFn = useServerFn(saveConcept);
+  const { data: profile } = useProfile();
+  const projectId = profile?.active_project?.id ?? null;
+  const [idea, setIdea] = useState(fromLink ?? "");
+  const [count, setCount] = useState(3);
+  const [savedHooks, setSavedHooks] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (fromLink) setIdea(fromLink);
+  }, [fromLink]);
+
+  // Kept per project so leaving the page and coming back does not lose a paid-for answer.
+  const { data: result } = useQuery<Pitch | null>({
+    queryKey: ["idea-analysis", projectId],
+    queryFn: () => null,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const pitch = useMutation({
+    mutationFn: async (v: { idea: string; count: number }) => ({
+      projectId,
+      r: await ideaFn({ data: v }),
+    }),
+    onSuccess: ({ projectId: id, r }) => {
+      setSavedHooks([]);
+      qc.setQueryData(["idea-analysis", id], r);
+    },
+    onError: (e) => toast.error(errorText(e, "Could not work on that idea. Try again.")),
+  });
+  const save = useMutation({
+    mutationFn: (c: Concept) => saveFn({ data: c }),
+    onSuccess: (_r, c) => {
+      setSavedHooks((s) => [...s, c.hook]);
+      qc.invalidateQueries({ queryKey: ["plans"] });
+      qc.invalidateQueries({ queryKey: ["outcomes"] });
+    },
+    onError: (e) => toast.error(errorText(e, "Could not add that idea")),
+  });
+
+  const a = result?.analysis;
+  const checks = a
+    ? ([
+        ["Fits your channel", a.fit],
+        ["Demand", a.demand],
+        ["Effort", a.difficulty],
+        ["Who watches", a.audience],
+        ["Your angle", a.angle],
+      ].filter(([, v]) => v) as [string, string][])
+    : [];
+
+  return (
+    <section className="mb-11">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (idea.trim().length >= 3) pitch.mutate({ idea: idea.trim(), count });
+        }}
+      >
+        <label htmlFor="idea" className="font-display text-lg font-bold">
+          Have an idea already?
+        </label>
+        <Textarea
+          id="idea"
+          value={idea}
+          onChange={(e) => setIdea(e.target.value)}
+          placeholder="Say it the way you would tell a friend. You will hear if it suits your channel, and get versions of it to film."
+          maxLength={300}
+          rows={2}
+          className="mt-2"
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={pitch.isPending || idea.trim().length < 3}>
+            {pitch.isPending && <Loader2 className="animate-spin" />}
+            {pitch.isPending ? "Checking it" : "Check my idea"}
+          </Button>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            Versions
+            <select
+              value={count}
+              onChange={(e) => setCount(Number(e.target.value))}
+              className="h-9 rounded-md border border-input bg-background px-2 text-foreground"
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <span className="ml-auto text-[13px] text-muted-foreground">{idea.length} of 300</span>
+        </div>
+      </form>
 
       {result && (
-        <div className="mt-5 space-y-4">
-          <div className="rounded-lg border bg-accent/30 p-4 grid sm:grid-cols-2 gap-3 text-sm">
-            <div><p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Niche fit</p><p className="mt-1">{result.analysis?.fit}</p></div>
-            <div><p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Demand</p><p className="mt-1">{result.analysis?.demand}</p></div>
-            <div><p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Difficulty</p><p className="mt-1">{result.analysis?.difficulty}</p></div>
-            <div><p className="text-xs uppercase tracking-wider font-semibold text-muted-foreground">Audience</p><p className="mt-1">{result.analysis?.audience}</p></div>
-            {result.analysis?.angle && (
-              <div className="sm:col-span-2"><p className="text-xs uppercase tracking-wider font-semibold text-primary">Differentiated angle</p><p className="mt-1">{result.analysis.angle}</p></div>
-            )}
+        <div className="mt-6 rounded-md bg-muted px-5 pt-5">
+          <div className="flex items-center justify-between gap-4">
+            <h2>What we think of it</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => qc.setQueryData(["idea-analysis", projectId], null)}
+            >
+              Clear
+            </Button>
           </div>
+          <dl className="mt-2 grid gap-x-12 gap-y-3.5 pb-6 md:grid-cols-2">
+            {checks.map(([k, v]) => (
+              <div key={k}>
+                <dt className="text-sm text-muted-foreground">{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
           {result.concepts.length === 0 ? (
-            <p className="text-sm text-muted-foreground italic">No concepts — this idea doesn't fit your niche. Try a different angle.</p>
+            <p className="border-t py-5">
+              No versions this time, because the idea sits outside your channel's subject. Try
+              linking it to {profile?.niche_keywords?.[0] ?? "your subject"}.
+            </p>
           ) : (
-            <div className="space-y-3">
-              {result.concepts.map((c, i) => (
-                <ConceptCard key={i} concept={c} index={i} onMark={() => {}} />
-              ))}
-            </div>
+            result.concepts.map((c, i) => {
+              const done = savedHooks.includes(c.hook);
+              return (
+                <Idea key={c.hook} concept={c} number={i + 1}>
+                  <Button
+                    className="mt-6"
+                    variant={done ? "secondary" : "default"}
+                    onClick={() => save.mutate(c)}
+                    disabled={done || (save.isPending && save.variables?.hook === c.hook)}
+                  >
+                    {done ? <Check /> : <Plus />}
+                    {done ? "In your plan" : "Add to my plan"}
+                  </Button>
+                </Idea>
+              );
+            })
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

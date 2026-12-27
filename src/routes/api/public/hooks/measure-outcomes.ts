@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
+import { outlierScore, subsSince } from "@/lib/outcomes";
 
 // Public cron endpoint: refreshes stats for every "made" or "measured" concept_outcome.
 // Auth: requires a shared CRON_SECRET (private, server-only) as a Bearer token.
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/api/public/hooks/measure-outcomes")({
         });
         const { data: rows } = await sb
           .from("concept_outcomes")
-          .select("id,user_id,project_id,video_id,subs_gained")
+          .select("id,project_id,video_id,concept_snapshot")
           .in("status", ["made", "measured"])
           .not("video_id", "is", null);
 
@@ -35,14 +36,16 @@ export const Route = createFileRoute("/api/public/hooks/measure-outcomes")({
           .in("id", projectIds);
 
         const subsByProject = new Map<string, number>();
-        const baselineByProject = new Map<string, number>();
+        const liveSubsByProject = new Map<string, number>();
         for (const p of (projects ?? []) as any[]) {
-          baselineByProject.set(p.id, p.subscriber_count ?? 0);
           let current = p.subscriber_count ?? 0;
           if (p.channel_id) {
             try {
               const ch = await getChannelById(p.channel_id);
-              if (ch) current = ch.subscriberCount;
+              if (ch) {
+                current = ch.subscriberCount;
+                liveSubsByProject.set(p.id, current);
+              }
             } catch {}
           }
           subsByProject.set(p.id, current);
@@ -55,15 +58,16 @@ export const Route = createFileRoute("/api/public/hooks/measure-outcomes")({
             const v = await getVideoById(r.video_id);
             if (!v) continue;
             const subs = subsByProject.get(r.project_id) ?? 0;
-            const baseline = baselineByProject.get(r.project_id) ?? subs;
-            const outlier = subs > 0 ? Number((v.viewCount / Math.max(1, subs)).toFixed(2)) : null;
             await sb
               .from("concept_outcomes")
               .update({
                 status: "measured",
                 views: v.viewCount,
-                outlier_score: outlier,
-                subs_gained: Math.max(0, subs - baseline),
+                outlier_score: outlierScore(v.viewCount, subs),
+                subs_gained: subsSince(
+                  liveSubsByProject.get(r.project_id) ?? null,
+                  r.concept_snapshot,
+                ),
                 measured_at: new Date().toISOString(),
               })
               .eq("id", r.id);
@@ -74,7 +78,7 @@ export const Route = createFileRoute("/api/public/hooks/measure-outcomes")({
         }
 
         // Refresh stored subscriber counts on each project
-        for (const [pid, subs] of subsByProject.entries()) {
+        for (const [pid, subs] of liveSubsByProject.entries()) {
           await sb.from("projects").update({ subscriber_count: subs }).eq("id", pid);
         }
 

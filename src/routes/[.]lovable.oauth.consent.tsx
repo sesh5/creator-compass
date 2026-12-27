@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { Mark } from "@/components/Primitives";
 import { Button } from "@/components/ui/button";
 
 // Local typed wrapper for the (beta) supabase.auth.oauth namespace.
@@ -11,9 +12,15 @@ type OAuthDetails = {
   scopes?: string[] | null;
 };
 type OAuthApi = {
-  getAuthorizationDetails: (id: string) => Promise<{ data: OAuthDetails | null; error: { message: string } | null }>;
-  approveAuthorization: (id: string) => Promise<{ data: OAuthDetails | null; error: { message: string } | null }>;
-  denyAuthorization: (id: string) => Promise<{ data: OAuthDetails | null; error: { message: string } | null }>;
+  getAuthorizationDetails: (
+    id: string,
+  ) => Promise<{ data: OAuthDetails | null; error: { message: string } | null }>;
+  approveAuthorization: (
+    id: string,
+  ) => Promise<{ data: OAuthDetails | null; error: { message: string } | null }>;
+  denyAuthorization: (
+    id: string,
+  ) => Promise<{ data: OAuthDetails | null; error: { message: string } | null }>;
 };
 function oauthApi(): OAuthApi {
   return (supabase.auth as unknown as { oauth: OAuthApi }).oauth;
@@ -40,13 +47,13 @@ export const Route = createFileRoute("/.lovable/oauth/consent")({
   },
   component: Consent,
   errorComponent: ({ error }) => (
-    <main className="min-h-screen grid place-items-center px-4 bg-background text-foreground">
-      <div className="max-w-md text-center">
-        <h1 className="font-display text-xl font-bold">Couldn't load this authorization request</h1>
-        <p className="mt-2 text-sm text-muted-foreground break-words">
-          {String((error as Error)?.message ?? error)}
-        </p>
-      </div>
+    <main className="mx-auto min-h-screen max-w-md px-5 pt-[14vh]">
+      <Mark />
+      <h1 className="mt-8">This request did not load</h1>
+      <p className="mt-2 break-words text-muted-foreground">
+        Go back to the app you came from and start again.{" "}
+        {String((error as Error)?.message ?? error)}
+      </p>
     </main>
   ),
 });
@@ -79,33 +86,25 @@ function Consent() {
   }
 
   return (
-    <main className="min-h-screen grid place-items-center px-4 py-10 bg-background text-foreground">
-      <div className="w-full max-w-md surface-card p-8">
-        <h1 className="font-display text-2xl font-bold">
-          Connect {clientName} to CreatorArena?
-        </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {clientName} will be able to read your projects, watchlist, content plans, and
-          channel teardowns as you. You can revoke access at any time.
+    <main className="mx-auto min-h-screen max-w-md px-5 pt-[14vh]">
+      <Mark />
+      <h1 className="mt-8">Connect {clientName} to CreatorArena?</h1>
+      <p className="mt-2 text-muted-foreground">
+        {clientName} will be able to read your projects, watchlist, content plans and channel
+        teardowns as you. You can revoke access at any time.
+      </p>
+      {error && (
+        <p role="alert" className="mt-4 text-destructive">
+          {error}
         </p>
-        {error && (
-          <p role="alert" className="mt-4 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="mt-6 flex gap-3">
-          <Button disabled={busy} onClick={() => decide(true)} className="flex-1 brand-gradient border-0">
-            Approve
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => decide(false)}
-            variant="outline"
-            className="flex-1"
-          >
-            Deny
-          </Button>
-        </div>
+      )}
+      <div className="mt-6 flex gap-2">
+        <Button size="lg" disabled={busy} onClick={() => decide(true)}>
+          Approve
+        </Button>
+        <Button size="lg" disabled={busy} onClick={() => decide(false)} variant="outline">
+          Deny
+        </Button>
       </div>
     </main>
   );

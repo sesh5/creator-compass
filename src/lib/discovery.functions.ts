@@ -2,24 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import { getActiveProject } from "./projects.functions";
-
-export function pickPeerBand(userSubs: number): { lo: number; hi: number; coreLo: number; coreHi: number; label: string } {
-  if (userSubs < 1_000) return { lo: 5_000, hi: 200_000, coreLo: 10_000, coreHi: 100_000, label: "Starter peers (10K–100K)" };
-  const coreLo = userSubs * 2;
-  const coreHi = userSubs * 5;
-  const lo = Math.floor(userSubs * 0.5);
-  const hi = Math.ceil(userSubs * 8);
-  return { lo, hi, coreLo, coreHi, label: `${formatK(coreLo)}–${formatK(coreHi)} core · ${formatK(lo)}–${formatK(hi)} ladder` };
-}
-
-function formatK(n: number): string {
-  if (n >= 1_000_000) {
-    const m = n / 1_000_000;
-    return `${m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)}M`;
-  }
-  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
-  return String(n);
-}
+import { pickPeerBand } from "./peer-band";
+import { isUsableTeardown } from "./outcomes";
+import type { OutlierVideo } from "./teardown.functions";
 
 function rankCandidates<T extends { subscriberCount: number; viewCount: number }>(items: T[]): T[] {
   if (!items.length) return items;
@@ -222,7 +207,7 @@ Return ONLY the JSON object, no commentary.`;
         view_count: c.viewCount,
         video_count: c.videoCount,
         niche_tag: aiVerdict[c.id]?.niche_tag ?? keywords[0] ?? "Niche",
-        why_watch: aiVerdict[c.id]?.why_watch ?? "On-niche peer in your size band.",
+        why_watch: aiVerdict[c.id]?.why_watch ?? "Matches your keywords and size range.",
       })),
     };
   });
@@ -292,6 +277,55 @@ export const getWatchlist = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
     return data ?? [];
   });
+
+export type WatchedVideo = OutlierVideo & {
+  channel_id: string;
+  channel_name: string;
+  channel_subs: number;
+};
+
+/** The best recent videos across the watchlist, from teardowns already saved. Costs no YouTube quota. */
+export const getWatchlistVideos = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(
+    async ({ context }): Promise<{ readAt: Record<string, string>; videos: WatchedVideo[] }> => {
+      const { supabase, userId } = context;
+      const project = await getActiveProject(supabase, userId);
+      if (!project) return { readAt: {}, videos: [] };
+      const { data: watched, error } = await supabase
+        .from("watchlist")
+        .select("competitor_channel_id")
+        .eq("project_id", project.id)
+        .eq("user_id", userId);
+      if (error) throw new Error(error.message);
+      const ids = (watched ?? []).map((w) => w.competitor_channel_id);
+      if (!ids.length) return { readAt: {}, videos: [] };
+
+      // Service-role read: the shared cache is closed to end users. Only their own watchlist is asked for.
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data: rows, error: cacheError } = await supabaseAdmin
+        .from("cached_research")
+        .select("channel_id, channel_name, subscriber_count, teardown_json, outlier_videos_json, fetched_at")
+        .in("channel_id", ids);
+      if (cacheError) throw new Error(cacheError.message);
+
+      const readAt: Record<string, string> = {};
+      const videos: WatchedVideo[] = [];
+      for (const r of rows ?? []) {
+        if (isUsableTeardown(r.teardown_json)) readAt[r.channel_id] = r.fetched_at;
+        for (const v of (r.outlier_videos_json as unknown as OutlierVideo[] | null) ?? []) {
+          videos.push({
+            ...v,
+            channel_id: r.channel_id,
+            channel_name: r.channel_name ?? "",
+            channel_subs: r.subscriber_count ?? 0,
+          });
+        }
+      }
+      videos.sort((a, b) => b.outlier_score - a.outlier_score);
+      return { readAt, videos };
+    },
+  );
 
 export const searchCompetitorByQuery = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

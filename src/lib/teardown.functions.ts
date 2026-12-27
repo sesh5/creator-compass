@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
+import { isUsableTeardown } from "./outcomes";
 
 const Input = z.object({ channel_id: z.string().min(1).max(64), force: z.boolean().optional() });
 
@@ -49,27 +50,31 @@ export const getTeardown = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => Input.parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase } = context;
+    const { supabase, userId } = context;
     const TTL = 1000 * 60 * 60 * 24 * 7;
 
-    if (!data.force) {
-      const { data: cached } = await supabase
-        .from("cached_research")
-        .select("*")
-        .eq("channel_id", data.channel_id)
-        .maybeSingle();
-      if (cached && Date.now() - new Date(cached.fetched_at).getTime() < TTL) {
-        return {
-          channel_id: cached.channel_id,
-          channel_name: cached.channel_name ?? "",
-          subscriber_count: cached.subscriber_count ?? 0,
-          teardown: cached.teardown_json as unknown as Teardown,
-          outliers: cached.outlier_videos_json as unknown as OutlierVideo[],
-          fetched_at: cached.fetched_at,
-        };
-      }
+    // The shared cache is closed to end users, so it has to be read with the service role. Reading it
+    // as the user silently returned nothing, and every visit paid for a new AI run.
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: cached } = await supabaseAdmin
+      .from("cached_research")
+      .select("*")
+      .eq("channel_id", data.channel_id)
+      .maybeSingle();
+    const saved =
+      cached && isUsableTeardown(cached.teardown_json)
+        ? {
+            channel_id: cached.channel_id,
+            channel_name: cached.channel_name ?? "",
+            subscriber_count: cached.subscriber_count ?? 0,
+            teardown: cached.teardown_json as unknown as Teardown,
+            outliers: cached.outlier_videos_json as unknown as OutlierVideo[],
+            fetched_at: cached.fetched_at,
+          }
+        : null;
+    if (saved && !data.force && Date.now() - new Date(saved.fetched_at).getTime() < TTL) {
+      return saved;
     }
-
 
     const { getChannelById, getRecentVideos } = await import("./youtube.server");
     const channel = await getChannelById(data.channel_id);
@@ -129,21 +134,52 @@ export const getTeardown = createServerFn({ method: "POST" })
       worst_video: videoSchema,
     });
 
-    const prompt = `You are a YouTube growth strategist analysing the channel "${channel.title}" (${channel.subscriberCount.toLocaleString()} subs).\n\nRecent videos (sorted best-to-worst by outlier score = views ÷ subscriber count):\n${videosForPrompt}\n\nProduce a concise teardown. content_pillars should have 3 items. best_video/worst_video video_id must be one of the ids above. views must be a plain integer.`;
+    const prompt = `You are a YouTube growth strategist analysing the channel "${channel.title}" (${channel.subscriberCount.toLocaleString()} subs).\n\nRecent videos (sorted best-to-worst by outlier score = views ÷ subscriber count):\n${videosForPrompt}\n\nProduce a concise teardown. content_pillars should have 3 items. best_video/worst_video video_id must be one of the ids above. views must be a plain integer. Fill in every field. Write plainly, for a creator who will act on it.`;
 
-    let teardown: z.infer<typeof teardownSchema>;
-    try {
-      const res = await generateObject({ model: ai(DEFAULT_MODEL), schema: teardownSchema, prompt });
-      teardown = res.object;
-    } catch {
+    const { generateText } = await import("ai");
+    const attempts: (() => Promise<unknown>)[] = [
+      async () =>
+        (await generateObject({ model: ai(DEFAULT_MODEL), schema: teardownSchema, prompt })).object,
       // Fallback: ask for raw JSON and parse leniently
-      const { generateText } = await import("ai");
-      const { text } = await generateText({
-        model: ai(DEFAULT_MODEL),
-        prompt: `${prompt}\n\nReturn ONLY a JSON object with keys: why_winning, cadence, hook_style, title_patterns, thumbnail_approach, typical_length (strings), content_pillars (array of strings), best_video and worst_video (objects with video_id, title, views, why).`,
-      });
-      teardown = teardownSchema.parse(extractJson(text));
+      async () =>
+        extractJson(
+          (
+            await generateText({
+              model: ai(DEFAULT_MODEL),
+              prompt: `${prompt}\n\nReturn ONLY a JSON object with keys: why_winning, cadence, hook_style, title_patterns, thumbnail_approach, typical_length (non-empty strings), content_pillars (array of strings), best_video and worst_video (objects with video_id, title, views, why).`,
+            })
+          ).text,
+        ),
+    ];
+    let teardown: z.infer<typeof teardownSchema> | null = null;
+    for (const attempt of attempts) {
+      try {
+        const candidate = teardownSchema.parse(await attempt());
+        if (isUsableTeardown(candidate)) {
+          teardown = candidate;
+          break;
+        }
+        console.warn("teardown came back blank", channel.id);
+      } catch (e) {
+        console.error("teardown attempt failed", channel.id, e);
+      }
     }
+    if (!teardown) {
+      throw new Error(
+        saved
+          ? "The new analysis came back blank, so your earlier teardown was kept. Try again in a minute."
+          : "The analysis came back blank, so nothing was saved. Try again in a minute.",
+      );
+    }
+
+    // Take titles and view counts from YouTube, never from the AI's copy of them.
+    const factual = (v: Teardown["best_video"], fallback: (typeof ranked)[number]) => {
+      const real = ranked.find((r) => r.id === v.video_id) ?? fallback;
+      const why = real.id === v.video_id ? v.why : "";
+      return { video_id: real.id, title: real.title, views: real.viewCount, why };
+    };
+    teardown.best_video = factual(teardown.best_video, ranked[0]);
+    teardown.worst_video = factual(teardown.worst_video, ranked[ranked.length - 1]);
 
     const row = {
       channel_id: channel.id,
@@ -154,8 +190,17 @@ export const getTeardown = createServerFn({ method: "POST" })
       fetched_at: new Date().toISOString(),
     };
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await supabaseAdmin.from("cached_research").upsert(row as any, { onConflict: "channel_id" });
+    // Keep the watchlist's copy of the size and picture current too.
+    await supabase
+      .from("watchlist")
+      .update({
+        channel_name: channel.title,
+        subscriber_count: channel.subscriberCount,
+        thumbnail_url: channel.thumbnail || null,
+      })
+      .eq("user_id", userId)
+      .eq("competitor_channel_id", channel.id);
 
     return {
       channel_id: channel.id,

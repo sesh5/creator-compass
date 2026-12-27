@@ -1,15 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getActiveProject } from "./projects.functions";
-
-type Snapshot = { hook?: string; target_keyword?: string; titles?: string[] };
+import { channelGrowth, type OutcomeSnapshot as Snapshot } from "./outcomes";
 
 export type ProjectAnalytics =
   | { hasProject: false }
   | {
       hasProject: true;
       funnel: { suggested: number; made: number; measured: number; madeRate: number; measuredRate: number };
-      totals: { totalViews: number; totalSubsGained: number; avgOutlier: number | null; measuredCount: number };
+      totals: { totalViews: number; channelGrowth: number | null; avgOutlier: number | null; measuredCount: number };
       keywords: { keyword: string; avgViews: number; count: number }[];
       greatestHits: {
         id: string;
@@ -36,13 +35,15 @@ export const getProjectAnalytics = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
 
     const rows = data ?? [];
-    const suggested = rows.length;
-    const made = rows.filter((r) => r.status === "made" || r.status === "measured").length;
+    // Videos the creator added themselves count towards results, not towards how many ideas got filmed.
+    const ideas = rows.filter((r) => (r.concept_snapshot as Snapshot | null)?.source !== "own");
+    const suggested = ideas.length;
+    const made = ideas.filter((r) => r.status === "made" || r.status === "measured").length;
     const measuredRows = rows.filter((r) => r.status === "measured");
-    const measured = measuredRows.length;
+    const measured = ideas.filter((r) => r.status === "measured").length;
 
     const totalViews = measuredRows.reduce((s, r) => s + (r.views ?? 0), 0);
-    const totalSubsGained = measuredRows.reduce((s, r) => s + (r.subs_gained ?? 0), 0);
+    const growth = channelGrowth(measuredRows);
     const outlierVals = measuredRows.map((r) => r.outlier_score).filter((v): v is number => v != null);
     const avgOutlier = outlierVals.length ? outlierVals.reduce((s, v) => s + v, 0) / outlierVals.length : null;
 
@@ -91,7 +92,7 @@ export const getProjectAnalytics = createServerFn({ method: "GET" })
         madeRate: suggested ? made / suggested : 0,
         measuredRate: made ? measured / made : 0,
       },
-      totals: { totalViews, totalSubsGained, avgOutlier, measuredCount: measured },
+      totals: { totalViews, channelGrowth: growth, avgOutlier, measuredCount: measuredRows.length },
       keywords,
       greatestHits,
     };
